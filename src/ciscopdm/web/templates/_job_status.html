@@ -1,0 +1,18 @@
+{#- The Status box of System > Directory Sync Jobs' two pages (web/linejob.py), as CUCM's Job Scheduler pages
+    show it (measured on CUCM 15): the last action's messages, the page's first line (Find and List
+    Jobs: the records found; a run's page: "Status: Ready"), "Server Date and Time" with its value in
+    bold, each with CUCM's information icon; then what Cisco PDM has to say of the job (a brake and its
+    reason, a pass running...) and, on an executed run's page, why it is InComplete. -#}
+<fieldset class="status">
+  <legend>Status</legend>
+  <table class="status-lines" role="presentation">
+    {%- for kind, text in flash %}
+    <tr><td class="status-icon"><span class="ci24 ci-{{ kind }}"></span></td><td>{{ text }}</td></tr>
+    {%- endfor %}
+    <tr><td class="status-icon"><span class="ci24 ci-info"></span></td><td>{{ first_line }}</td></tr>
+    <tr><td class="status-icon"><span class="ci24 ci-info"></span></td><td>Server Date and Time: <b>{{ server_time }}</b></td></tr>
+    {%- for kind, text in lines %}
+    <tr><td class="status-icon"><span class="ci24 ci-{{ kind }}"></span></td><td>{{ text }}</td></tr>
+    {%- endfor %}
+  </table>
+</fieldset>

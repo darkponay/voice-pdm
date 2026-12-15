@@ -1,0 +1,14 @@
+{#- The text of a “Manual Entries” source: rows of a form table (new source, and the source's page).
+    `form_id`: the form the fields belong to, when they sit outside it. -#}
+      <tr>
+        <td><label for="text">Entries</label><span class="ci-required" title="required"></span></td>
+        <td><textarea id="text" name="text" rows="16" cols="72" spellcheck="false"
+                      {% if form_id is defined %}form="{{ form_id }}"{% endif %} required>{{ text }}</textarea></td>
+      </tr>
+      {%- if problems %}
+      <tr><td></td><td><ul class="problems">
+        {%- for p in problems %}<li>{{ p }}</li>{% endfor %}
+      </ul></td></tr>
+      {%- endif %}
+      <tr><td></td><td class="note">One entry per line: <b>Name;Number</b>, or <b>Name;Number;type</b> (mobile, home or work). Examples: “SAMU;15”, “Reception;7000”, “Smith John;06 12 34 56 78;mobile”. Empty lines and those that start with # are ignored. The numbers are converted to the international format (+33…), except short internal numbers. {{ manual_max_lines }} lines at most.
+        {%- if shared %} An additional directory can show on many phones: check the numbers.{% endif %}</td></tr>

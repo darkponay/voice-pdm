@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{#- CUCM asks before "Delete": the same question, as a page (no script), for one source. -#}
+{% block status %}
+{#- The question, after any message still to show: it must never be hidden. -#}
+{#- How the entries come back: each kind has its own way. -#}
+{% if source.kind == "stalwart" %}{% set again = "The address book stays in Stalwart: adding it again as a source brings its contacts back." %}
+{% elif source.kind == "manual" %}{% set again = "This cannot be undone: the entries would have to be typed in again." %}
+{% elif source.kind in ("cucm_lines", "cucm_users") %}{% set again = "This cannot be undone: the source would have to be defined again." %}
+{% else %}{% set again = "This cannot be undone: the file would have to be imported again." %}{% endif %}
+{% with flash = flash + [("warning", plural("You are about to permanently delete the source “{name}” and its {n} contact.", "You are about to permanently delete the source “{name}” and its {n} contacts.", source.contacts).format(n=source.contacts, name=source.label) ~ " " ~ again)] %}{% include "_status.html" %}{% endwith %}
+{% endblock %}
+{% block content %}
+<form method="post" action="{{ base }}/src/{{ source.id }}/delete">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+  <input type="hidden" name="dir" value="{{ number }}">
+  <input type="hidden" name="confirm" value="1">
+  <fieldset>
+    <legend>Source to Delete</legend>
+    <table class="facts" role="presentation">
+      <tr><th>Source:</th><td><b>{{ source.label }}</b></td></tr>
+      <tr><th>Directory:</th><td>{{ directory_name }}</td></tr>
+      <tr><th>Contacts:</th><td>{{ source.contacts }}</td></tr>
+      <tr><th>Modified By:</th><td>{{ source.owner or "" }}</td></tr>
+    </table>
+  </fieldset>
+  <fieldset class="buttonbar">
+    <button type="submit" class="formbutton">Delete</button>
+    {#- no space: CUCM's buttons sit 7px apart, from their margins only -#}
+    <a class="cuesbutton" href="{{ base }}/src/{{ source.id }}">Cancel</a>
+  </fieldset>
+</form>
+{% endblock %}

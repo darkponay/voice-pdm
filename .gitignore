@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+build/
+dist/
+.pytest_cache/
+
+# Local configuration and data: never commit
+/config.toml
+/secrets/
+*.db
+*.db-wal
+*.db-shm

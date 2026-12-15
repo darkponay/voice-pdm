@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{#- “About”, the page after login: CUCM 15's home page (showHome.do), its parts and sizes measured on
+    it. Its title bar, empty; its band (#2f6681, 150px, the masthead picture on the right, then two
+    stripes): the product, its version, its installation, its last successful reads; under the band
+    the admin's previous login; then the notice and the links, in plain text. Cisco PDM's own facts
+    in CUCM's places. The Status box only for a message (e.g. CUCM refusing Cisco PDM's password). -#}
+{% block titlebar %}<div class="titlebar"></div>{% endblock %}
+{% block status %}{% if flash %}{% include "_status.html" %}{% endif %}{% endblock %}
+{% block content %}
+<div class="homeband">
+  <div class="home-facts">
+    <div class="home-product">Cisco Phone Directories Manager</div>
+    <div class="home-fact">System version: {{ version }}</div>
+    <div class="home-fact">Installation: {{ system }}, Python {{ python }}, server {{ host }}</div>
+    <div class="home-fact">
+      {%- if cucm_age is none and cucm_failing %}Last Successful CUCM Read: none yet (the reads fail: see “cisco-pdm check” and the log)
+      {%- elif cucm_age is none %}Last Successful CUCM Read: none yet (the service is starting)
+      {%- else %}Last Successful CUCM Read: {{ cucm_age }}{% endif %}</div>
+    {%- if stalwart_servers %}
+    <div class="home-fact">
+      {%- if stalwart_age is none %}Last Successful Stalwart Read: none yet
+      {%- else %}Last Successful Stalwart Read: {{ stalwart_age }}{% endif %}
+      {%- if stalwart_errors %} ({{ stalwart_errors }} {{ plural("server", "servers", stalwart_errors) }} in error: see System > Stalwart Servers){% endif %}</div>
+    {%- endif %}
+  </div>
+  <div class="home-gap"></div>
+  <div class="band-picture"></div>
+  <div class="band-stripe-a"></div>
+  <div class="band-stripe-b"></div>
+</div>
+<div class="home-login">
+  {%- if previous_login %}User {{ session.userid }} last logged in to Cisco PDM on {{ previous_login[0]|long_when }}, from {{ previous_login[1] }} using HTTPS
+  {%- else %}User {{ session.userid }} has no earlier login to Cisco PDM on record.{% endif %}</div>
+<div class="home-notice">
+  <p>Cisco PDM {{ version }}<br>Not a Cisco product.</p>
+  <p>Cisco PDM gives the Cisco IP phones of this CUCM cluster their directories: a directory for each line, and additional directories. It reads CUCM with its own account (AXL, RisPort70) and checks administrators' passwords through CUCM.</p>
+  <p>The Cisco images on these pages come from the CUCM publisher's own theme files.</p>
+  {%- set help = "For information about Cisco PDM please see its {link}.".split("{link}") %}
+  <p>{{ help[0] }}<a href="{{ base }}/help/" target="HelpSystem">Online Help</a>{{ help[1] }}</p>
+</div>
+{% endblock %}

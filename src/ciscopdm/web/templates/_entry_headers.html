@@ -1,0 +1,6 @@
+{#- The headers of an entry table: the sorted one marked, as in CUCM's lists (`sort`: the directory's). -#}
+{%- if sort == "number" -%}
+<th>Name on Phone</th><th class="sorted">Dialed Number<span class="sort-asc"></span></th>
+{%- else -%}
+<th class="sorted">Name on Phone<span class="sort-asc"></span></th><th>Dialed Number</th>
+{%- endif -%}

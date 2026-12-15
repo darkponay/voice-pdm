@@ -1,0 +1,70 @@
+<h2>Stalwart Servers</h2>
+<p>System > Stalwart Servers lists the Stalwart mail servers Cisco PDM reads address books from. Cisco PDM
+has its own account on each server and reads only the address books their owners share with that account,
+read-only: no master account, and Cisco PDM never sees a user's password. A shared address book then becomes
+a source of a directory: see <a href="{{ help_url }}/stalwart-books">Stalwart Address Book</a>.</p>
+
+<h3>Find and List Stalwart Servers</h3>
+<p>Lists the servers with their Name, Address, Cisco PDM Account, Read Interval, the number of address books
+shared with Cisco PDM, the sources that use them, and their State (when last read, "never read", in error,
+or "paused: Stalwart refuses the app password"). The search row looks in the name, the address or the
+account. Add New adds a server.</p>
+
+<h3>Stalwart Server Configuration</h3>
+<dl>
+  <dt>Name (required)</dt>
+  <dd>A short name: 1 to 32 characters among a-z, 0-9 and "-", starting with a letter or a digit (for example
+    <code>mail</code>). It cannot be changed once saved: for another name, add a new server.</dd>
+  <dt>Address (required)</dt>
+  <dd>The server's https address, without a path, for example <code>https://mail.example.net</code>; Cisco PDM
+    reads <code>/jmap/session</code> from there.</dd>
+  <dt>Cisco PDM Account (required)</dt>
+  <dd>Cisco PDM's own account on this server, the one the owners share their address books with (for example
+    cisco-pdm@example.net). An account serves one server only.</dd>
+  <dt>App Password</dt>
+  <dd>An app password of that account ("app_" followed by 36 characters), created in Stalwart with Cisco PDM's
+    account (Account > Credentials > App Passwords). Cisco PDM keeps it in its database and never shows
+    it again. Leave the field empty to keep the saved one; type a new one to replace it, which also lifts the
+    pause after refused connections.</dd>
+  <dt>Refresh Interval (minutes)</dt>
+  <dd>How often Cisco PDM reads the server's shared address books: 1 to 1440 minutes, 10 by default.</dd>
+</dl>
+<p>The page also shows the server's state: when it was added and modified, its last successful read, the
+account Stalwart sees, the shared address books and the sources that read them.</p>
+
+<h3>Buttons</h3>
+<dl>
+  <dt>Save</dt>
+  <dd>Saves the server. The service uses it within seconds: no restart is needed.</dd>
+  <dt>Test Connection</dt>
+  <dd>Connects to the server now with the saved account and app password, and says what Stalwart answered.</dd>
+  <dt>Delete</dt>
+  <dd>After a confirmation page that lists them, deletes the server, its app password and its Stalwart Address
+    Book sources with their entries (they are someone's own contacts, and nothing would read them any
+    more). The address books stay in Stalwart.</dd>
+  <dt>Add New</dt>
+  <dd>Opens an empty page to add another server.</dd>
+</dl>
+
+<h3>Refused app passwords</h3>
+<p>Stalwart bans an address after many failed logins. When Stalwart refuses the app password, Cisco PDM tries
+it again only once an hour, and the sources keep their entries. Save a new app password on the server's page
+to lift the pause at once.</p>
+
+<h3>Setting up a server</h3>
+<ol>
+  <li>A Stalwart administrator creates Cisco PDM's account and allows directory queries (Sharing >
+    allowDirectoryQueries), so that owners can find Cisco PDM's account when they share.</li>
+  <li>With that account, create an app password in Stalwart, limited to reading address books and to
+    Cisco PDM's IP address.</li>
+  <li>Add the server here, then Test Connection.</li>
+  <li>Each owner shares an address book with Cisco PDM's account, read-only.</li>
+  <li>Add each book as a Stalwart Address Book source of an additional directory (Add a New Source on its
+    page).</li>
+</ol>
+
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="{{ help_url }}/stalwart-books">Stalwart Address Book</a></li>
+  <li><a href="{{ help_url }}/sources">Sources</a></li>
+</ul>

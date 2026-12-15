@@ -1,0 +1,60 @@
+{% extends "base.html" %}
+{#- “Stalwart Servers” (System): Find and List of the Stalwart servers Cisco PDM reads, as CUCM's Find
+    and List pages, with what the service last read from each and the sources that name it. -#}
+{% block toolbar %}
+<a href="{{ base }}/stalwart/servers/new" class="tb-item"><span class="ci24 ci-new"></span>Add New</a>
+{% endblock %}
+{% block status %}
+{% with status_text = plural("{n} record found", "{n} records found", listing.found).format(n=listing.found) %}{% include "_status.html" %}{% endwith %}
+{% endblock %}
+{% block content %}
+{% import "_findlist.html" as fl with context %}
+<div class="findlist">
+  {{ fl.title("Stalwart Server", listing) }}
+  {{ fl.search(listing, "Find Stalwart Server where", fields, ops) }}
+  <div class="scroll">
+  <table class="grid">
+    <thead>
+      <tr>
+        {{ fl.th(listing, "name", "Name") }}
+        {{ fl.th(listing, "url", "Address") }}
+        {{ fl.th(listing, "user", "Cisco PDM Account") }}
+        {{ fl.th(listing, "every", "Read Interval") }}
+        {{ fl.th(listing, "state", "State") }}
+        {{ fl.th(listing, "books", "Address Books") }}
+        {{ fl.th(listing, "sources", "Sources") }}
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr class="{{ loop.cycle('row-even', 'row-odd') }}">
+        <td><a href="{{ base }}{{ r.path }}">{{ r.name }}</a></td>
+        <td>{{ r.url }}</td>
+        <td>{{ r.user }}</td>
+        <td>every {{ r.every }} min</td>
+        <td>
+          {%- if r.read.paused %}<span class="ci24 ci-warning"></span> paused: Stalwart refuses the app password
+          {%- elif r.read.error %}<span class="ci24 ci-warning"></span> error: {{ r.read.error }}{% if r.read.read_at %} <span class="note">(read {{ r.read.read_at|when }})</span>{% endif %}
+          {%- elif r.read.read_at %}read {{ r.read.read_at|when }}
+          {%- else %}never read{% endif %}</td>
+        <td class="num">{{ r.read.books if r.read.books is not none else "?" }}</td>
+        <td class="num">{{ r.sources }}</td>
+      </tr>
+      {% else %}
+      <tr class="noresult">
+        <td colspan="7">
+          {%- if listing.searched and listing.total %}No Stalwart server matches the search.
+          {%- else %}No Stalwart server. On a Stalwart server, everyone can share their address books with Cisco PDM's account, read-only: Cisco PDM reads them, and each can be a source of an additional directory (“Add a New Source” on its page). “Add New” adds one, with Cisco PDM's account and its app password.
+          {%- endif %}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {{ fl.pager(listing) }}
+</div>
+<fieldset class="buttonbar">
+  <a href="{{ base }}/stalwart/servers/new" class="cuesbutton">Add New</a>
+</fieldset>
+{% endblock %}

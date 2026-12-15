@@ -1,0 +1,60 @@
+<h2>Cisco PDM Administration Overview</h2>
+<p>Cisco PDM gives the Cisco IP phones of a Cisco Unified Communications Manager (CUCM) cluster their
+directories. A phone lists them by name when its user presses Contacts or Directories (a 7900 phone lists its
+call history first): each directory is a CUCM IP Phone Service of its own, a list of names and numbers that the
+phone can search and dial.</p>
+
+<h3>The kinds of directories</h3>
+<dl>
+  <dt>Line Directory</dt>
+  <dd>One directory for each complete number (+E.164) of a line in CUCM: the line's External Phone Number
+    Mask applied to its directory number (DN). Each number is a CUCM IP Phone Service of its own, written with
+    the phones' subscriptions to it by the directory sync job: the phones that use the line list the directory by
+    its name among their Directories. See <a href="{{ help_url }}/line-directories">Line
+    Directory</a> and <a href="{{ help_url }}/line-services">Directory Sync Jobs</a>.</dd>
+  <dt>Additional Directory</dt>
+  <dd>A directory for many phones (suppliers, emergency and site numbers…). Each one is a CUCM IP Phone
+    Service of its own: CUCM decides which phones list it, by subscription or Enterprise Subscription.
+    See <a href="{{ help_url }}/shared-directories">Additional Directory</a>.</dd>
+</dl>
+
+<h3>Sources</h3>
+<p>A directory holds no entries of its own: its sources fill it. A source is a CSV file, entries typed on
+its page (Manual Entries), entries computed from CUCM (CUCM Lines, CUCM Users) or a Stalwart address book.
+The sources are merged in their order; when several give the same number, the first one names it. See
+<a href="{{ help_url }}/sources">Sources</a>.</p>
+
+<h3>What Cisco PDM reads</h3>
+<ul>
+  <li><b>CUCM</b>, with Cisco PDM's own application user (AXL and RisPort70): the phones, their lines and users,
+    the IP phone services and their subscriptions, and the members of the administration groups.
+    The connection is set on <a href="{{ help_url }}/cucm-settings">CUCM Settings</a>.</li>
+  <li><b>Stalwart</b> mail servers, with Cisco PDM's own account on each: the address books their owners share
+    with it, read-only. See <a href="{{ help_url }}/stalwart-servers">Stalwart Servers</a>.</li>
+</ul>
+<p>A phone may use Cisco PDM's screens only from the IP address CUCM shows it registered with.</p>
+
+<h3>How the pages work</h3>
+<p>The pages copy the look of Cisco Unified CM Administration:</p>
+<ul>
+  <li>The <b>header</b> shows the user logged in, About and Logout, the Navigation menu (which also leads to
+    Cisco Unified CM Administration) and Skip to Content.</li>
+  <li>The <b>menu bar</b>: System, Directory and Help. Each item opens a Find and List page; Add New is on
+    that page.</li>
+  <li>The <b>title bar</b> holds the page's title and its Related Links; the <b>toolbar</b> below it holds the
+    page's actions (Save, Delete, Add New…), repeated at the bottom of long pages.</li>
+  <li>The <b>Status</b> box tells what the last action did, or "Status: Ready".</li>
+  <li>A <b>Find and List</b> page lists records 50 per page, with a search row: a field, a condition (begins
+    with, contains, ends with, is exactly, is empty, is not empty) and a text, then Find.</li>
+  <li>A <b>configuration page</b> is laid out like CUCM's Phone Configuration: Association on the left lists
+    the directory's sources as a phone's lines; the directory's own settings are on the right.</li>
+</ul>
+<p>Every administrator manages every directory. Who is an administrator is decided in CUCM: see
+<a href="{{ help_url }}/administrators">Administrators</a>. Times are shown in the time zone set on
+<a href="{{ help_url }}/site-access">Configuration Site Access</a>.</p>
+
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="{{ help_url }}/login">Login and Sessions</a></li>
+  <li><a href="{{ help_url }}/about">About Page</a></li>
+</ul>

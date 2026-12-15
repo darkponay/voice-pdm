@@ -1,0 +1,79 @@
+<h2>CUCM Settings</h2>
+<p>System > CUCM Settings sets how Cisco PDM connects to CUCM: the publisher, Cisco PDM's own AXL account and
+its password, and how often Cisco PDM reads the phones, lines and registrations.</p>
+
+<h3>How the settings pages work</h3>
+<p>The three settings pages (CUCM Settings, <a href="{{ help_url }}/phone-settings">Phone Settings</a>,
+<a href="{{ help_url }}/site-access">Configuration Site Access</a>) work the same way:</p>
+<ul>
+  <li>Under each field, "Value:" says where the value in use comes from: <b>database</b> (set on these pages)
+    or <b>default</b> (Cisco PDM's own).</li>
+  <li>Save writes only the fields you changed, after checking them as Cisco PDM checks its configuration when
+    it starts. A value that cannot work is not saved, and the page says why. If another administrator saved
+    the page meanwhile, nothing is saved and the page shows their values.</li>
+  <li>Saved settings apply when Cisco PDM restarts: the page lists the Settings to Apply, and Restart Cisco PDM
+    to Apply restarts the service. The restart closes every session, yours included; the phones wait a few
+    seconds.</li>
+  <li>Revert to the Default Value, next to a field, removes its database value at the next Save: the field
+    then has its default.</li>
+  <li>Only the technical settings (the database's path, where Cisco PDM listens, this site's own address) are
+    in <code>/etc/cisco-pdm/config.toml</code>; every other setting is set on these pages.</li>
+</ul>
+
+<h3>Fields</h3>
+<dl>
+  <dt>CUCM Publisher (required)</dt>
+  <dd>The publisher's name (FQDN), as written in its Tomcat certificate, or its IP address, without https://,
+    port or path. Cisco PDM sends its AXL requests there (port 8443).</dd>
+  <dt>Cisco PDM AXL Account (required)</dt>
+  <dd>Cisco PDM's CUCM application user, used for AXL and RisPort70 (for example cisco-pdm-api).</dd>
+  <dt>AXL Account Password</dt>
+  <dd>That account's password. Leave the field empty to keep the saved one; a new password is tested in CUCM
+    before it is saved, and it is never shown again. For another publisher, account or RisPort70 nodes, type
+    it again.</dd>
+  <dt>AXL Version (required)</dt>
+  <dd>The AXL schema version: CUCM's (15.0 for CUCM 15) or an older one.</dd>
+  <dt>RisPort70 Nodes</dt>
+  <dd>The CUCM nodes asked where the phones are registered, tried in order, one per line. Empty: the
+    publisher.</dd>
+  <dt>CUCM Certificate</dt>
+  <dd>CUCM's Tomcat certificate, or the authority that signed it, in PEM format. Empty: the system's
+    authorities. Use the Certificate Presented by CUCM reads the certificate the publisher presents on port
+    8443, without trusting it, and puts it in the field: compare its SHA-256 fingerprint with the one in Cisco
+    Unified OS Administration (Security > Certificate Management, "tomcat" certificate) before you
+    save.</dd>
+  <dt>A User's Phones</dt>
+  <dd>Which phones belong to a CUCM user, as the Users column of the line directories' list shows them: the
+    phones they own (Owner User ID), the phones they control (Controlled Devices), or either one.</dd>
+  <dt>Phone and Line Refresh (seconds)</dt>
+  <dd>The interval between two complete readings of the phones, lines and users through AXL (60 at
+    least). It does not set when the directory sync job runs: its passes read CUCM afresh at their own interval,
+    Directory Sync Interval (Minutes) on <a href="{{ help_url }}/phone-settings">Phone Settings</a>.</dd>
+  <dt>Registration Refresh (seconds)</dt>
+  <dd>The interval between two readings, through RisPort70, of each phone's IP address (30 at least).</dd>
+  <dt>Registration Validity (seconds)</dt>
+  <dd>How long the IP addresses read stay in use when RisPort70 no longer answers (at least twice the
+    registration refresh). After that, phones are told the service is unavailable.</dd>
+</dl>
+
+<h3>Buttons</h3>
+<dl>
+  <dt>Save</dt>
+  <dd>A change of the publisher, the account, the password, the AXL version, the RisPort70 nodes or the
+    certificate is tested in CUCM first (AXL, RisPort70 and the list of administrators): nothing is saved if
+    it does not work, or if you would no longer be an administrator with it.</dd>
+  <dt>Test Connection</dt>
+  <dd>Runs the same test with the values on the page, and saves nothing.</dd>
+</dl>
+
+<h3>When CUCM refuses Cisco PDM's password</h3>
+<p>If Cisco PDM's account is locked or its password changed in CUCM, Cisco PDM stops reading CUCM, says on every
+page when it will try again, and tries once every 35 minutes, longer than CUCM's lockout. After a password
+change, save the new password here, then restart Cisco PDM.</p>
+
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="{{ help_url }}/phone-settings">Phone Settings</a></li>
+  <li><a href="{{ help_url }}/site-access">Configuration Site Access</a></li>
+  <li><a href="{{ help_url }}/administrators">Administrators</a></li>
+</ul>

@@ -1,0 +1,38 @@
+{#- The end of a generated source's form: “Name Template”, “Corrections”, what cannot
+    be saved, “Preview” and “Available Fields”. Rows of a form table. `gen`:
+    views._gen_context; `form_id` when outside the form. -#}
+{%- set fa = ('form="' ~ form_id ~ '"')|safe if form_id is defined else "" %}
+      <tr>
+        <td><label for="names">Name Template</label><span class="ci-required" title="required"></span></td>
+        <td><textarea id="names" name="names" rows="5" cols="60" spellcheck="false" {{ fa }}>{{ gen.names }}</textarea></td>
+      </tr>
+      <tr><td></td><td class="note">From 1 to 5 lines: Cisco PDM takes the first whose fields all have a value.
+        <b>{field}</b> inserts a value, <b>{a|b}</b> the first that exists; a modifier at the end:
+        <b>{lastname:upper}</b>, <b>{firstname:initial}</b>, <b>{alerting:ascii}</b>. With no usable line, the entry is named {{ gen.last_resort }}. Fields: see below.</td></tr>
+      <tr>
+        <td><label for="fixes">Corrections</label></td>
+        <td><textarea id="fixes" name="fixes" rows="4" cols="60" spellcheck="false" {{ fa }}>{{ gen.fixes }}</textarea></td>
+      </tr>
+      <tr><td></td><td class="note">One per line: <b>Number;Name</b> renames (“7101;Reception 20A”),
+        <b>Number;-</b> hides (“7199;-”). The number is the DN, or the dialed number as the preview shows it.</td></tr>
+      {%- if gen.error or gen.problems %}
+      <tr><td></td><td><ul class="problems">
+        {%- if gen.error %}<li>{{ gen.error }}</li>{% endif %}
+        {%- for p in gen.problems %}<li>{{ p }}</li>{% endfor %}
+      </ul></td></tr>
+      {%- endif %}
+      <tr><td></td><td><button type="submit" name="action" value="preview" class="cuesbutton" {{ fa }}>Preview</button>
+        <span class="note">shows the entries as the phones will show them, without saving anything.</span></td></tr>
+      <tr>
+        <td>Available Fields</td>
+        <td><details class="howto"><summary>{{ gen.fields|length }} {{ plural("field", "fields", gen.fields|length) }}, with an example taken from CUCM</summary>
+          <table class="grid">
+            <thead><tr><th>Field</th><th>Meaning</th><th>Example</th></tr></thead>
+            <tbody>
+              {%- for field, meaning, example in gen.fields %}
+              <tr class="{{ loop.cycle('row-even', 'row-odd') }}"><td>{{ "{" ~ field ~ "}" }}</td><td>{{ meaning }}</td><td>{{ example }}</td></tr>
+              {%- endfor %}
+            </tbody>
+          </table>
+        </details></td>
+      </tr>

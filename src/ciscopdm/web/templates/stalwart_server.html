@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+{#- A Stalwart server's configuration page (“Stalwart Servers”, System), and “Add New”
+    (`new`). Its app password is write-only: the page says when and by whom it was set, never what it
+    is, and a form refused for another field does not keep it. -#}
+{% block related %}
+<form method="get" action="{{ base }}/go" class="jumpmenu">
+  <label for="related">Related Links:</label>
+  <select id="related" name="to">
+    <option value="servers" selected>Back To Find/List</option>
+    {%- if not new %}
+    <option value="stalwart">Stalwart Address Books</option>
+    {%- endif %}
+  </select>
+  <button type="submit">Go</button>
+</form>
+{% endblock %}
+{% block toolbar %}
+<button type="submit" form="pageform" class="tb-item"><span class="ci24 ci-save"></span>Save</button>
+{% if not new %}
+<button type="submit" form="deleteform" class="tb-item"><span class="ci24 ci-delete"></span>Delete</button>
+<button type="submit" form="testform" class="tb-item"><span class="ci24 ci-test"></span>Test Connection</button>
+<a href="{{ base }}/stalwart/servers/new" class="tb-item"><span class="ci24 ci-new"></span>Add New</a>
+{% endif %}
+{% endblock %}
+{% block status %}
+{% if error %}
+{% with flash = flash + [("error", error)] %}{% include "_status.html" %}{% endwith %}
+{% else %}
+{% include "_status.html" %}
+{% endif %}
+{% endblock %}
+{% block content %}
+{#- One form per toolbar action, as CUCM's Save and Delete: the fields join them with form="…". -#}
+<form method="post" action="{{ base }}{{ path }}{% if not new %}/save{% endif %}" id="pageform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+  {%- if not new %}
+  {#- The revision the server was read at: a save over another admin's newer one is refused. #}
+  <input type="hidden" name="revision" value="{{ revision }}">
+  {%- endif %}
+</form>
+{% if not new %}
+<form method="post" action="{{ base }}{{ path }}/delete" id="deleteform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+</form>
+<form method="post" action="{{ base }}{{ path }}/test" id="testform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+</form>
+
+<fieldset>
+  <legend>Server Information</legend>
+  <table class="facts" role="presentation">
+    <tr><th>Name:</th><td><b>{{ row.config.name }}</b></td></tr>
+    <tr><th>State:</th><td>
+      {%- if read.paused %}<span class="ci24 ci-warning"></span> {{ read.paused }}
+      {%- elif read.error %}<span class="ci24 ci-warning"></span> the last read failed: {{ read.error }}
+      {%- elif read.read_at %}read {{ read.read_at|when }}, then every {{ every }} minutes
+      {%- elif connected %}never read
+      {%- else %}never read (Cisco PDM does not connect to Stalwart from here){% endif %}
+      <button type="submit" form="testform" class="cuesbutton">Test Connection</button></td></tr>
+    {%- if read.error and read.read_at and not read.paused %}
+    <tr><th>Last Successful Read:</th><td>{{ read.read_at|when }}</td></tr>
+    {%- endif %}
+    {%- if read.account %}
+    <tr><th>Account Seen by Stalwart:</th><td><b>{{ read.account }}</b> <span class="note">(the one the owners share their address books with)</span></td></tr>
+    {%- endif %}
+    {%- if read.books is not none %}
+    <tr><th>Shared Address Books:</th><td>{{ read.books }} read-only (<a href="{{ base }}/stalwart">Stalwart Address Books</a>)</td></tr>
+    {%- endif %}
+    <tr><th>Stalwart Address Book Sources:</th><td>
+      {%- for s in sources %}<div><a href="{{ base }}/src/{{ s.id }}">{{ s.label }}</a> in <a href="{{ base }}{{ s.path }}">{{ s.directory }}</a>
+        ({{ s.contacts }} {{ plural("entry", "entries", s.contacts) }}{% if s.status == "error" %}, in error{% endif %})</div>
+      {%- else %}no sources{% endfor %}</td></tr>
+    <tr><th>Added:</th><td>{{ row.created_at|when }}</td></tr>
+    <tr><th>Modified:</th><td>{{ row.updated_at|when }}{% if row.updated_by %} by {{ row.updated_by }}{% endif %}</td></tr>
+  </table>
+</fieldset>
+{% endif %}
+
+<fieldset>
+  <legend>Stalwart Server Configuration</legend>
+  <table class="form" role="presentation">
+    <tr>
+      <td>{% if new %}<label for="name">Name</label><span class="ci-required" title="required"></span>{% else %}Name{% endif %}</td>
+      <td>{% if new %}<input id="name" name="name" type="text" value="{{ values.name }}" maxlength="{{ name_max }}" size="32"
+                 required autofocus autocapitalize="none" spellcheck="false" form="pageform">{% else %}<b>{{ row.config.name }}</b>{% endif %}</td>
+    </tr>
+    {%- if errors.get("name") %}
+    <tr><td></td><td><ul class="problems"><li>{{ errors.get("name") }}</li></ul></td></tr>
+    {%- endif %}
+    <tr><td></td><td class="note">{% if new %}A short name for this server in Cisco PDM: 1 to {{ name_max }} characters among a-z, 0-9 and “-”. It no longer changes once the server is added.{% else %}The name does not change: for another name, add a new server.{% endif %}</td></tr>
+    <tr>
+      <td><label for="url">Address</label><span class="ci-required" title="required"></span></td>
+      <td><input id="url" name="url" type="text" value="{{ values.url }}" maxlength="{{ url_max }}" size="50" required
+                 placeholder="https://mail.example.net" autocapitalize="none" spellcheck="false" form="pageform"></td>
+    </tr>
+    {%- if errors.get("url") %}
+    <tr><td></td><td><ul class="problems"><li>{{ errors.get("url") }}</li></ul></td></tr>
+    {%- endif %}
+    <tr><td></td><td class="note">The Stalwart server's https address, without a path: Cisco PDM reads /jmap/session from there.</td></tr>
+    <tr>
+      <td><label for="user">Cisco PDM Account</label><span class="ci-required" title="required"></span></td>
+      <td><input id="user" name="user" type="text" value="{{ values.user }}" maxlength="{{ user_max }}" size="40" required
+                 placeholder="cisco-pdm@example.net" autocapitalize="none" spellcheck="false" autocomplete="off" form="pageform"></td>
+    </tr>
+    {%- if errors.get("user") %}
+    <tr><td></td><td><ul class="problems"><li>{{ errors.get("user") }}</li></ul></td></tr>
+    {%- endif %}
+    <tr><td></td><td class="note">Cisco PDM's account on this server: each owner shares their address books with it, read-only. An account serves one server only.</td></tr>
+    <tr>
+      <td><label for="password">App Password</label>{% if new %}<span class="ci-required" title="required"></span>{% endif %}</td>
+      {#- Write-only: never a value, and no saved password filled in by the browser. #}
+      <td><input id="password" name="password" type="password" maxlength="200" size="40" autocomplete="new-password"
+                 autocapitalize="none" spellcheck="false"{% if new %} required{% endif %} form="pageform"></td>
+    </tr>
+    {%- if errors.get("password") %}
+    <tr><td></td><td><ul class="problems"><li>{{ errors.get("password") }}</li></ul></td></tr>
+    {%- elif typed %}
+    <tr><td></td><td><ul class="problems"><li>{{ typed_note }}</li></ul></td></tr>
+    {%- endif %}
+    <tr><td></td><td class="note">
+      {%- if not new %}
+      {%- if row.password_set_at %}App password: set {{ row.password_set_at|when }}{% if row.password_set_by %} by {{ row.password_set_by }}{% endif %}.
+      {%- else %}App password: none is saved, Cisco PDM cannot connect.{% endif %}
+      Leave the field empty to keep it; type a new one to replace it (this also lifts the pause after refused connections).
+      {% endif %}An app password of Cisco PDM's account (“app_” followed by 36 characters), created in Stalwart with that account: Account > Credentials > App Passwords. Cisco PDM keeps it in its database and never shows it.</td></tr>
+    <tr>
+      <td><label for="minutes">Refresh Interval (minutes)</label><span class="ci-required" title="required"></span></td>
+      <td><input id="minutes" name="minutes" type="text" value="{{ values.minutes }}" maxlength="6" size="6" required
+                 inputmode="numeric" form="pageform"></td>
+    </tr>
+    {%- if errors.get("refresh") %}
+    <tr><td></td><td><ul class="problems"><li>{{ errors.get("refresh") }}</li></ul></td></tr>
+    {%- endif %}
+    <tr><td></td><td class="note">The interval, in minutes, between two reads of the shared address books and their sources ({{ refresh_min }} to {{ refresh_max }}).</td></tr>
+  </table>
+</fieldset>
+
+<fieldset class="buttonbar">
+  {#- No space between the buttons: CUCM's sit 7px apart, from their margins only. -#}
+  <button type="submit" form="pageform" class="formbutton">Save</button>
+  {%- if not new %}
+  <button type="submit" form="deleteform" class="formbutton">Delete</button>
+  <button type="submit" form="testform" class="formbutton">Test Connection</button>
+  <a href="{{ base }}/stalwart/servers/new" class="cuesbutton">Add New</a>
+  {%- endif %}
+  <div class="required-note">
+    <span class="ci24 ci-about"></span><span class="ci-required"></span><span class="req-text">- indicates required item.</span>
+  </div>
+</fieldset>
+{% endblock %}

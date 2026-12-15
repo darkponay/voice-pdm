@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{#- CUCM asks before "Delete": the same question, as a page (no script). An additional directory, or a
+    line directory that no line carries any more. -#}
+{% block status %}
+{#- The question, after any message still to show: it must never be hidden. -#}
+{% if shared %}
+{% set gone = plural("You are about to permanently delete this additional directory, its sources and its {n} contact.", "You are about to permanently delete this additional directory, its sources and its {n} contacts.", row.contacts).format(n=row.contacts) %}
+{% if published is none %}{% set gone = gone ~ " " ~ "If it has a service in CUCM, delete it too: the phones that still show it will get “Directory deleted”." %}
+{% elif published %}{% set gone = gone ~ " " ~ "The phones that still show it will get “Directory deleted”: also delete its service in CUCM (box below), then Apply Config on these phones." %}{% endif %}
+{% if moved %}{% set gone = gone ~ " " ~ "Subscriptions keep an old URL that opens it: “Update Subscriptions” in CUCM on their service's page." %}{% endif %}
+{% with flash = flash + [("warning", gone)] %}{% include "_status.html" %}{% endwith %}
+{% else %}
+{% with flash = flash + [("warning", plural("You are about to permanently delete this number's directory, its sources and its {n} contact.", "You are about to permanently delete this number's directory, its sources and its {n} contacts.", row.contacts).format(n=row.contacts) ~ " " ~ "No CUCM line has this number any more; if it comes back on a line, its directory will start empty.")] %}{% include "_status.html" %}{% endwith %}
+{% endif %}
+{% endblock %}
+{% block content %}
+<form method="post" action="{{ base }}{{ path }}/delete">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+  <input type="hidden" name="confirm" value="1">
+  <fieldset>
+    <legend>{{ "Additional Directory to Delete" if shared else "Line Directory to Delete" }}</legend>
+    <table class="facts" role="presentation">
+      {% if shared %}
+      <tr><th>Name:</th><td><b>{{ row.label }}</b></td></tr>
+      <tr><th>ID:</th><td>{{ row.number }}</td></tr>
+      <tr><th>CUCM Service:</th><td>
+        {%- if published is none %}not read from CUCM yet
+        {%- elif published %}{% for s in published %}“{{ s.name }}” ({{ subscriptions[s.uuid] }} {{ plural("subscription", "subscriptions", subscriptions[s.uuid]) }}){% if not loop.last %}, {% endif %}{% endfor %}
+        {%- else %}none{% endif %}
+        {%- for s in moved %}<div>“{{ s.name }}”: now opens another URL, but subscriptions keep the old one</div>{% endfor %}</td></tr>
+      {%- if published and can_write %}
+      <tr><th></th><td><label><input type="checkbox" name="cucm" value="1" checked> {% if published|length == 1 %}Also delete this service from CUCM, with its subscriptions{% else %}Also delete these services from CUCM, with their subscriptions{% endif %}</label></td></tr>
+      {%- endif %}
+      {% else %}
+      <tr><th>Number:</th><td><b>{{ row.number }}</b></td></tr>
+      <tr><th>Display Name:</th><td>{{ row.label or "" }}</td></tr>
+      {% endif %}
+      <tr><th>Sources:</th><td>{{ row.sources }}</td></tr>
+      <tr><th>Contacts:</th><td>{{ row.contacts }}</td></tr>
+    </table>
+  </fieldset>
+  <fieldset class="buttonbar">
+    <button type="submit" class="formbutton">Delete</button>
+    {#- no space: CUCM's buttons sit 7px apart, from their margins only -#}
+    <a class="cuesbutton" href="{{ base }}{{ path }}">Cancel</a>
+  </fieldset>
+</form>
+{% endblock %}

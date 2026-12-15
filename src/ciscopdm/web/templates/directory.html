@@ -1,0 +1,314 @@
+{% extends "base.html" %}
+{#- A directory's configuration page (a number's or an additional directory's), laid out as
+    CUCM's Phone Configuration: “Association” lists the directory's own parts, its sources, as a
+    phone's lines, each with its own page, and ends with “Add a New Source” (CUCM's "Add a new
+    DN"); the right side holds the directory's own settings. -#}
+{% block related %}
+<form method="get" action="{{ base }}/go" class="jumpmenu">
+  <label for="related">Related Links:</label>
+  <select id="related" name="to">
+    <option value="{{ list_target }}" selected>Back To Find/List</option>
+  </select>
+  <button type="submit">Go</button>
+</form>
+{% endblock %}
+{% block toolbar %}
+<button type="submit" form="pageform" class="tb-item"><span class="ci24 ci-save"></span>Save</button>
+{% if deletable %}
+<button type="submit" form="deleteform" class="tb-item"><span class="ci24 ci-delete"></span>Delete</button>
+{% endif %}
+{% if new_path %}
+<a href="{{ base }}{{ new_path }}" class="tb-item"><span class="ci24 ci-new"></span>Add New</a>
+{% endif %}
+{% endblock %}
+{% block content %}
+{#- One form per toolbar action, as CUCM's Save and Delete: the fields join them with form="…". -#}
+<form method="post" action="{{ base }}{{ path }}/save" id="pageform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+  {#- What the page shows: only what the admin changes is written (another admin may change the rest). #}
+  <input type="hidden" name="label_was" value="{{ label }}">
+  <input type="hidden" name="sort_was" value="{{ sort }}">
+</form>
+{% if deletable %}
+<form method="post" action="{{ base }}{{ path }}/delete" id="deleteform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+</form>
+{% endif %}
+{% if shared %}
+<form method="post" action="{{ base }}{{ path }}/cucm/refresh" id="refreshform">
+  <input type="hidden" name="csrf" value="{{ session.csrf }}">
+  <input type="hidden" name="form" value="{{ form_token }}">
+</form>
+{% endif %}
+<div class="cfg">
+
+  {#- As a phone's lines in CUCM: the parts of this directory, then the entry that adds one. -#}
+  <fieldset class="assoc">
+    <legend>Association</legend>
+    <table class="assoc-grid" role="presentation">
+      {% for s in sources %}
+      <tr class="{{ loop.cycle('stripe-dark', 'stripe-light') }}">
+        <td class="assoc-index">{{ loop.index }}</td>
+        <td>
+          <a href="{{ base }}/src/{{ s.id }}"><span class="ci20 ci-dn"></span> Source [{{ loop.index }}] - {{ s.label }}</a>
+          <div class="assoc-label">{{ source_kinds.get(s.kind, s.kind) }}, {{ s.contacts }} {{ plural("contact", "contacts", s.contacts) }}</div>
+        </td>
+      </tr>
+      {% endfor %}
+      <tr class="{{ 'stripe-dark' if sources|length is even else 'stripe-light' }}">
+        <td class="assoc-index">{{ sources|length + 1 }}</td>
+        <td><a href="{{ base }}{{ path }}/src/new"><span class="ci20 ci-dn"></span> Source [{{ sources|length + 1 }}] - Add a New Source</a></td>
+      </tr>
+    </table>
+  </fieldset>
+
+  <div class="cfg-main">
+
+    <fieldset>
+      <legend>{{ "Additional Directory" if shared else "Line Directory" }}</legend>
+      <table class="facts" role="presentation">
+        {% if shared %}
+        <tr><th>Name:</th><td><b>{{ label }}</b></td></tr>
+        <tr><th>ID:</th><td><b>{{ number }}</b></td></tr>
+        <tr><th>Visible On:</th><td>
+          {%- if not cucm_read %}the phones CUCM subscribes to its service (“CUCM Service” below)
+          {%- elif everywhere %}all phones (Enterprise Subscription)
+          {%- elif visible %}{{ visible|length }} {{ plural("device", "devices", visible|length) }} subscribed in CUCM
+          {%- elif published and not published|selectattr("enabled")|list %}no phone: its service is disabled in CUCM
+          {%- elif published %}no phone: no device is subscribed to its service
+          {%- else %}no phone: no CUCM service opens it{% endif %}</td></tr>
+        <tr><th>Opened By:</th><td>
+          {%- if checked %}these phones only: Cisco PDM refuses the others (subscription check, read again every {{ every }} minutes, and when a phone is refused, at most once a minute)
+          {%- else %}any registered phone that knows its address: the subscription check is disabled (phones.check_subscriptions){% endif %}</td></tr>
+        {% else %}
+        <tr><th>Number:</th><td><b>{{ number }}</b></td></tr>
+        {% endif %}
+      </table>
+    </fieldset>
+
+    {% if shared %}
+    {#- An additional directory is a CUCM IP Phone Service of its own: Cisco PDM publishes it (its only
+        writes to CUCM, one per click, after a question); CUCM's admins subscribe the phones. -#}
+    <fieldset>
+      <legend>CUCM Service</legend>
+      {%- for s in published %}
+      <table class="facts" role="presentation">
+        <tr><th>Service:</th><td><b>{{ s.name }}</b>{% if not s.enabled %} (disabled: on no phone){% endif %}</td></tr>
+        <tr><th>Phones:</th><td>
+          {%- if not s.enabled %}none (service disabled)
+          {%- elif s.enterprise and s.key == number %}all (Enterprise Subscription)
+          {%- else %}those subscribed to it ({{ per_service[s.uuid] }}){% endif %}</td></tr>
+        {%- if s.key != number %}
+        <tr><th></th><td><span class="ci24 ci-warning"></span> Its URL no longer opens this directory ({{ s.url or "empty" }}): subscriptions keep the old URL and show it until “Update Subscriptions” in CUCM.</td></tr>
+        {%- endif %}
+        {%- if not s.directories %}
+        <tr><th></th><td><span class="ci24 ci-warning"></span> Its Service Type is not “Directories”: the phones do not list it under their Directories button.</td></tr>
+        {%- endif %}
+        {%- if not s.xml %}
+        <tr><th></th><td><span class="ci24 ci-warning"></span> Its Service Category is not “XML Service”.</td></tr>
+        {%- endif %}
+        {%- if service_url and s.key == number and not s.url_ok(service_url) %}
+        <tr><th></th><td><span class="ci24 ci-warning"></span> Its URL is not Cisco PDM's: {{ s.url or "" }}{% if s.secure_url and s.secure_url != s.url %} (secure: {{ s.secure_url }}){% endif %}</td></tr>
+        {%- endif %}
+      </table>
+      {%- if can_write and s.key == number %}
+      <form method="post" action="{{ base }}{{ path }}/cucm/update">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <input type="hidden" name="form" value="{{ form_token }}">
+        <input type="hidden" name="uuid" value="{{ s.uuid }}">
+        {#- What the form was built from: CUCM may change meanwhile, and nothing unseen is written. #}
+        <input type="hidden" name="was_name" value="{{ s.name }}">
+        <input type="hidden" name="was_enabled" value="{{ '1' if s.enabled else '' }}">
+        <table class="form" role="presentation">
+          <tr>
+            <td><label for="svc-name-{{ loop.index }}">Service Name</label><span class="ci-required" title="required"></span></td>
+            <td><input id="svc-name-{{ loop.index }}" name="name" type="text" value="{{ s.name }}" maxlength="{{ service_name_max }}" size="40" required></td>
+          </tr>
+          <tr>
+            <td><label for="svc-on-{{ loop.index }}">Enabled</label></td>
+            <td><input id="svc-on-{{ loop.index }}" name="enabled" type="checkbox" value="1"{% if s.enabled %} checked{% endif %}></td>
+          </tr>
+          <tr><td></td><td>
+            <button type="submit" class="cuesbutton">Update in CUCM</button>
+            {#- no space: CUCM's buttons sit 7px apart, from their margins only -#}
+            <button type="submit" class="cuesbutton" formaction="{{ base }}{{ path }}/cucm/remove" formnovalidate>Delete from CUCM</button>
+          </td></tr>
+          <tr><td></td><td class="note">“Update in CUCM” writes this name and this state to CUCM, with Cisco PDM's URL, type and category.</td></tr>
+        </table>
+      </form>
+      {%- endif %}
+      {%- else %}
+      <table class="facts" role="presentation">
+        <tr><td>{% if cucm_read %}No CUCM phone service opens this directory: it is on no phone.
+          {%- else %}Cisco PDM has not read CUCM's services yet.{% endif %}</td></tr>
+      </table>
+      {%- endfor %}
+      {%- if can_publish %}
+      <form method="post" action="{{ base }}{{ path }}/cucm/publish">
+        <input type="hidden" name="csrf" value="{{ session.csrf }}">
+        <input type="hidden" name="form" value="{{ form_token }}">
+        <table class="form" role="presentation">
+          <tr>
+            <td><label for="svc-name">Service Name</label><span class="ci-required" title="required"></span></td>
+            <td><input id="svc-name" name="name" type="text" value="{{ label }}" maxlength="{{ service_name_max }}" size="40" required></td>
+          </tr>
+          <tr>
+            <td><label for="svc-all">On All Phones</label></td>
+            <td><input id="svc-all" name="everywhere" type="checkbox" value="1"> (Enterprise Subscription)</td>
+          </tr>
+          <tr><td></td><td><button type="submit" class="cuesbutton">Publish to CUCM</button></td></tr>
+          <tr><td></td><td class="note">The name the phones list under their Directories button. “On All Phones” can be chosen only when publishing; without it, you then subscribe the phones you want in CUCM.</td></tr>
+        </table>
+      </form>
+      {%- endif %}
+      <table class="facts" role="presentation">
+        <tr><th>Read from CUCM:</th><td>{{ cucm_read_at|when if cucm_read_at else "not yet" }}
+          <button type="submit" form="refreshform" class="cuesbutton">Refresh</button></td></tr>
+      </table>
+      <table class="form" role="presentation">
+        <tr>
+          <td><label for="service-url">Service URL</label></td>
+          <td>{% if service_url %}<input id="service-url" type="text" value="{{ service_url }}" size="80" readonly>
+            {%- else %}web.phone_base_url is not set: the phones do not reach Cisco PDM.{% endif %}</td>
+        </tr>
+      </table>
+      <details class="howto">
+        <summary>Subscribe the Phones in CUCM</summary>
+        <ol>
+          <li>Publish the directory with “Publish to CUCM” (or create its service by hand: Device > Device Settings > Phone Services > Add New, with the URL above, Service Category XML Service, Service Type
+            <b>Directories</b>).</li>
+          <li>Without “On All Phones”, subscribe the phones you want: Device > Phone > Subscribe/Unsubscribe Services, or in bulk with Bulk Administration; for Extension Mobility, subscribe the profiles. Users can also subscribe in Self Care.</li>
+          <li>Then Apply Config (or a restart) on the phones.</li>
+          <li>After a change of the service's name or URL: “Update Subscriptions” on its page in CUCM.</li>
+        </ol>
+      </details>
+    </fieldset>
+    {% endif %}
+
+    <fieldset>
+      <legend>Real-time Status</legend>
+      <table class="facts" role="presentation">
+        <tr><th>Contacts:</th><td>{{ total }}</td></tr>
+        <tr><th>Sources:</th><td>{{ sources|length }}</td></tr>
+        <tr><th>Last Update:</th><td>{{ last_update|when if last_update else "Never" }}</td></tr>
+        {% if not shared %}
+        <tr>
+          <th>Lines:</th>
+          <td>
+            {%- for device, line in appearances %}
+            <div><span class="ci20 ci-dn"></span> {% if line.partition %}Line [{{ line.index }}] - {{ line.dn }} in {{ line.partition }}{% else %}Line [{{ line.index }}] - {{ line.dn }}{% endif %}
+              ({{ device.name }}{% if device.model %}, {{ device.model }}{% endif %})</div>
+            {%- endfor %}
+            {%- for holder, line, kind in elsewhere %}
+            <div><span class="ci20 ci-dn"></span> {% if line.partition %}Line [{{ line.index }}] - {{ line.dn }} in {{ line.partition }}{% else %}Line [{{ line.index }}] - {{ line.dn }}{% endif %}
+              ({{ holder }}, {% if kind == "phone" %}waiting: an Extension Mobility login hides it{% else %}mobility profile{% endif %})</div>
+            {%- endfor %}
+            {%- if not appearances and not elsewhere %}{% if orphan %}No CUCM line has this number any more.{% else %}No CUCM line has this number yet.{% endif %}{% endif %}
+          </td>
+        </tr>
+        {% endif %}
+      </table>
+    </fieldset>
+
+    <fieldset>
+      <legend>Directory Information</legend>
+      <table class="form" role="presentation">
+        <tr>
+          <td><label for="label">Display Name on Phone</label>{% if shared %}<span class="ci-required" title="required"></span>{% endif %}</td>
+          <td><input id="label" name="label" type="text" value="{{ label }}" maxlength="{{ label_max }}" size="50"
+                     {% if shared %}required{% else %}placeholder="{{ number }}"{% endif %} form="pageform"></td>
+        </tr>
+        <tr><td></td><td class="note">
+          {%- if shared %}The directory's title on the phones; in CUCM, its service has its own name.
+          {%- else %}Without a name, the phone shows the number.{% endif %} {{ label_max }} characters at most.</td></tr>
+        <tr>
+          <td><label for="sort">Entry Sorting</label></td>
+          <td><select id="sort" name="sort" form="pageform">
+            {%- for value, title in sort_names.items() %}
+            <option value="{{ value }}"{% if value == sort %} selected{% endif %}>{{ title }}</option>
+            {%- endfor %}
+          </select></td>
+        </tr>
+        <tr><td></td><td class="note">“By Number” suits a directory of extensions; searching by name works in both cases.</td></tr>
+      </table>
+    </fieldset>
+
+    {% if shared and published %}
+    {#- Who lists it: CUCM's subscriptions (none for Enterprise Subscription), one row per
+        subscription: a device may have two (its list and a Service URL button). -#}
+    <div class="findlist">
+      <div class="tabletitle">
+        <span class="tt-title">Subscriptions in CUCM</span>
+        <span class="tt-item">({{ subscriptions|length }})</span>
+      </div>
+      <div class="scroll">
+      <table class="grid">
+        <thead>
+          <tr><th class="sorted">Device<span class="sort-asc"></span></th><th>Description</th><th>Model</th>
+            <th>Device Pool</th><th>Type</th>{% if published|length > 1 %}<th>Service</th>{% endif %}<th>Note</th></tr>
+        </thead>
+        <tbody>
+          {% for sub, service, notes in subscriptions %}
+          <tr class="{{ loop.cycle('row-even', 'row-odd') }}">
+            <td>{{ sub.device }}</td>
+            <td>{{ sub.description }}</td>
+            <td>{{ sub.model or "" }}</td>
+            <td>{{ sub.pool or "" }}</td>
+            <td>{{ "Extension Mobility Profile" if sub.profile else "Phone" }}</td>
+            {% if published|length > 1 %}<td>{{ service.name }}</td>{% endif %}
+            <td>{{ notes|join("; ") }}</td>
+          </tr>
+          {% else %}
+          <tr class="noresult"><td colspan="{{ 7 if published|length > 1 else 6 }}">
+            {%- if everywhere %}All phones show it (Enterprise Subscription): CUCM has no subscriptions to list.
+            {%- else %}No device is subscribed to its service.{% endif %}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div>
+    {% endif %}
+
+    <div class="findlist">
+      <div class="tabletitle">
+        <span class="tt-title">Contacts</span>
+        <span class="tt-item">({% if total > contacts|length %}{{ 1 }} - {{ contacts|length }} of {{ total }}{% elif total %}{{ 1 }} - {{ total }} of {{ total }}{% else %}0{% endif %})</span>
+      </div>
+      <div class="scroll">
+      <table class="grid">
+        <thead>
+          <tr>{% include "_entry_headers.html" %}<th>Source</th></tr>
+        </thead>
+        <tbody>
+          {% for row in contacts %}
+          <tr class="{{ loop.cycle('row-even', 'row-odd') }}">
+            <td>{{ row.name }}</td>
+            <td>{{ row.telephone }}</td>
+            <td>{% for _sid, label in row.sources %}{{ label }}{% if not loop.last %}, {% endif %}{% endfor %}</td>
+          </tr>
+          {% else %}
+          <tr class="noresult"><td colspan="3">No contacts.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+      </div>
+    </div>
+
+  </div>
+</div>
+
+<fieldset class="buttonbar">
+  {#- No space between the buttons: CUCM's sit 7px apart, from their margins only. -#}
+  <button type="submit" form="pageform" class="formbutton">Save</button>
+  {%- if deletable %}<button type="submit" form="deleteform" class="formbutton">Delete</button>{% endif %}
+  {%- if new_path %}<a href="{{ base }}{{ new_path }}" class="cuesbutton">Add New</a>{% endif %}
+  {#- Only an additional directory has a required field (its name, and its CUCM service's). #}
+  {%- if shared %}
+  <div class="required-note">
+    <span class="ci24 ci-about"></span><span class="ci-required"></span><span class="req-text">- indicates required item.</span>
+  </div>
+  {%- endif %}
+</fieldset>
+{% endblock %}

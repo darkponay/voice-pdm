@@ -1,0 +1,41 @@
+[Unit]
+Description=Cisco PDM (XML directories for Cisco IP phones)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=cisco-pdm
+Group=cisco-pdm
+ExecStart=/opt/cisco-pdm/venv/bin/cisco-pdm --config /etc/cisco-pdm/config.toml serve
+Restart=on-failure
+RestartSec=5
+# A restart asked for by the config page (settings saved there) exits with 75: started again.
+RestartForceExitStatus=75
+UMask=0027
+
+# /run/cisco-pdm: the Unix socket Apache connects to (web.listen_socket).
+# Only the cisco-pdm group (which www-data joins) can reach it.
+RuntimeDirectory=cisco-pdm
+RuntimeDirectoryMode=0750
+# /var/lib/cisco-pdm: the database (database.path).
+StateDirectory=cisco-pdm
+StateDirectoryMode=0700
+# Passwords are set on the config page and kept in the database (0600): no secret file.
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

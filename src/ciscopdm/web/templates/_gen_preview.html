@@ -1,0 +1,51 @@
+{#- “Preview” of a generated source: its entries exactly as the directory's phones will list
+    them once saved (merged with the other sources, in their order). `gen.preview`:
+    views._gen_preview. -#}
+{%- set p = gen.preview %}
+<div class="findlist">
+  <div class="tabletitle">
+    <span class="tt-title">Preview</span>
+    {%- if not p.error %}
+    <span class="tt-item">({{ p.total }} {{ plural("entry", "entries", p.total) }} on the phones{% if p.total > p.rows|length %}, the first {{ p.rows|length }}{% endif %})</span>
+    {%- endif %}
+  </div>
+  {%- if p.error %}
+  <ul class="problems"><li>{{ p.error }}</li></ul>
+  {%- endif %}
+  {%- if not p.error or p.counts %}
+  <div class="note">
+    {%- set c = p.counts %}
+    {%- if p.kind == "cucm_users" %}
+    {{ c.get("users", 0) }} {{ plural("user", "users", c.get("users", 0)) }} kept, {{ c.get("entries", 0) }} {{ plural("number", "numbers", c.get("entries", 0)) }}
+    {%- if c.get("inactive") %}, {{ c.inactive }} inactive {{ plural("one", "ones", c.inactive) }} left out{% endif %}
+    {%- if c.get("no_number") %}, {{ c.no_number }} without a number left out{% endif %}
+    {%- if c.get("unusable") %}, {{ c.unusable }} unusable {{ plural("number", "numbers", c.unusable) }} left out{% endif %}
+    {%- if c.get("same_number") %}, {{ c.same_number }} {{ plural("number", "numbers", c.same_number) }} already given by a line or another field{% endif %}
+    {%- else %}
+    {{ c.get("entries", 0) }} {{ plural("DN", "DNs", c.get("entries", 0)) }} kept
+    {%- if c.get("unassigned") %}, {{ c.unassigned }} on no device left out{% endif %}
+    {%- if c.get("undialable") %}, {{ c.undialable }} undialable {{ plural("pattern", "patterns", c.undialable) }} left out{% endif %}
+    {%- endif %}
+    {%- if c.get("hidden") %}, {{ c.hidden }} hidden by the corrections{% endif %}
+    {%- if c.get("renamed") %}, {{ c.renamed }} renamed by the corrections{% endif %}
+    {%- if p.named_elsewhere %}, {{ p.named_elsewhere }} already named by a source placed before{% endif %}.
+  </div>
+  {%- if p.notes %}<ul class="notes">{% for note in p.notes %}<li>{{ note }}</li>{% endfor %}</ul>{% endif %}
+  {%- endif %}
+  {%- if not p.error %}
+  <div class="scroll">
+  <table class="grid">
+    <thead><tr><th>Name on Phone</th><th>Dialed Number</th>{% for h in p.headers %}<th>{{ h }}</th>{% endfor %}</tr></thead>
+    <tbody>
+      {%- for row, where in p.rows %}
+      <tr class="{{ loop.cycle('row-even', 'row-odd') }}">
+        <td>{{ row.name }}</td><td>{{ row.telephone }}</td><td>{{ where[0] }}</td><td>{{ where[1] }}</td><td>{{ where[2] }}</td>
+      </tr>
+      {%- else %}
+      <tr class="noresult"><td colspan="5">No entry.</td></tr>
+      {%- endfor %}
+    </tbody>
+  </table>
+  </div>
+  {%- endif %}
+</div>

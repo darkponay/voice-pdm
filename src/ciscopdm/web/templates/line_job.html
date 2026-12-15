@@ -1,0 +1,68 @@
+{% extends "base.html" %}
+{#- System > Directory Sync Jobs > a run, titled "Directory Sync Jobs" (web/linejob.py): CUCM's job page in Bulk
+    Administration > Job Scheduler, as measured on CUCM 15, inside Cisco PDM's header,
+    menus and title bar, for the one run its Job Id chose in Find and List Jobs: Related Links "Back To
+    Find/List", no toolbar (a run cannot be deleted), its Status box, Job Details (label/value rows, as
+    Cisco PDM's settings pages copy them) and Job Results (CUCM's grid: an executed run's one row; its
+    run file's name, never a link: run files hold names). The run not executed yet has no row there,
+    and shows, in the same style, what it will meet: Held Items, Phones Written in 24 Hours, Last
+    Error. Devices, numbers, models, 8-character uuids, counts, times and user IDs only. -#}
+{% block related %}
+<form method="get" action="{{ base }}/go" class="jumpmenu">
+  <label for="related">Related Links:</label>
+  <select id="related" name="to">
+    <option value="jobs" selected>Back To Find/List</option>
+  </select>
+  <button type="submit">Go</button>
+</form>
+{% endblock %}
+{% block status %}{% include "_job_status.html" %}{% endblock %}
+{% block content %}
+<fieldset>
+  <legend>Job Details</legend>
+  <table class="form job-details" role="presentation">
+    {%- for label, value in details %}
+    <tr><td>{{ label }}</td><td>{{ value }}</td></tr>
+    {%- endfor %}
+  </table>
+</fieldset>
+<fieldset>
+  <legend>Job Results</legend>
+  <div class="scroll">
+  <table class="job-grid">
+    <tr>
+      <th>Job Launched Date Time</th>
+      <th>Job Result Status</th>
+      <th>Number Of Records Processed</th>
+      <th>Number Of Records Failed</th>
+      <th>Total Number Of Records</th>
+      <th>Log File Name</th>
+    </tr>
+    {%- for r in results %}
+    <tr class="{{ loop.cycle('stripe-dark', 'stripe-light') }}">
+      <td>{{ r.launched }}</td>
+      <td>{{ r.status }}</td>
+      <td class="num">{{ r.processed }}</td>
+      <td class="num">{{ r.failed }}</td>
+      <td class="num">{{ r.total }}</td>
+      <td>{{ r.log }}</td>
+    </tr>
+    {%- endfor %}
+  </table>
+  </div>
+</fieldset>
+{%- if upcoming %}
+<fieldset>
+  <legend>Held Items</legend>
+  <div class="job-lines">{% for text in held %}{{ text }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+</fieldset>
+<fieldset>
+  <legend>Phones Written in 24 Hours</legend>
+  <div class="job-lines">{% for text in written %}{{ text }}{% if not loop.last %}<br>{% endif %}{% endfor %}</div>
+</fieldset>
+<fieldset>
+  <legend>Last Error</legend>
+  <div class="job-lines">{{ last_error }}</div>
+</fieldset>
+{%- endif %}
+{% endblock %}
