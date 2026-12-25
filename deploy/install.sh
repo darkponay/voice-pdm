@@ -1,37 +1,34 @@
 #!/usr/bin/env bash
-# Install or update Cisco PDM on Debian 13, on a host set up by cisco-apps. As root:
+# Install or update Cisco PDM on Debian 13, on a host set up by cisco-apps. cisco-apps runs it, from Cisco
+# Apps Administration (Software Upgrades > Install/Upgrade) or its command cisco-apps-install (README.md,
+# "Install"). By hand, for development, as root, from a copy of the repository:
 #
 #   bash deploy/install.sh [--dry-run] [--host svc.example.net] [--repo URL]
 #
-# cisco-apps comes first, at level 7 (its README.md, "Install on Debian 13"): it installs every system
-# package (Apache, its modules, Python, git...), the host's two sites, CUCM's images and the host's
-# login page, https://<host>/, which every application shares, with CUCM's settings. This script checks
-# it (cisco-apps-update --require), then adds only Cisco PDM's own pieces: its system user, its code and
-# service, its bootstrap file, its two Apache snippets in the folders of cisco-apps' sites, and its
-# product file (Cisco PDM then uses the shared login, and "Navigation" lists it). It installs no Debian
-# package.
+# cisco-apps comes first, at level 7 or later (its README.md, "Install on Debian 13"): it installs every
+# Debian package Cisco PDM needs (Python, git, Apache...), Apache's modules, the host's two sites, CUCM's
+# images, and the host's login page, https://<host>/, which every application shares. This script checks it
+# (cisco-apps-update --require) and installs no package itself, then adds only Cisco PDM's own pieces: its
+# system user, its code and service, its bootstrap file, its two Apache snippets in the folders of
+# cisco-apps' sites, and its product file (Cisco PDM then uses the shared login, and "Navigation" lists it).
 #
-# Run it from its clone, /opt/cisco-pdm/src (git clone https://github.com/darkponay/cisco-pdm.git
-# /opt/cisco-pdm/src). From another copy of the repository, it copies that copy there; run alone, it
-# clones --repo there, or updates that clone. To update Cisco PDM (cisco-apps first, when this
-# version needs a higher level of it): git -C /opt/cisco-pdm/src pull --ff-only, then run
-# /opt/cisco-pdm/src/deploy/install.sh again. Each time:
+# Nothing is asked about this host, and no secret file is needed: its name (cisco-apps-update --host;
+# another one: --host), the login, the administrators, CUCM's settings and the time zone are cisco-apps';
+# every other setting is set on Cisco PDM's pages.
+#
+# It copies its own copy of the repository to /opt/cisco-pdm/src; run alone, without one, it clones --repo
+# there, or updates that clone. Each time:
 #   - the host's name is checked before anything is changed: once installed, it is the one of
 #     /etc/cisco-pdm/config.toml (web.admin_base_url; another --host is refused);
 #   - /etc/cisco-pdm/config.toml is left as it is;
-#   - the systemd unit is replaced by Cisco PDM's (the one it replaces is kept as
-#     cisco-pdm.service.old; local changes go in "systemctl edit cisco-pdm");
-#   - an Apache snippet or the product file that differs from Cisco PDM's is shown, and replaced
-#     (kept as .bak) unless you say no: the shared login needs them;
+#   - the systemd unit is replaced by Cisco PDM's (the one it replaces is kept as cisco-pdm.service.old;
+#     local changes go in "systemctl edit cisco-pdm");
+#   - an Apache snippet or the product file that differs from Cisco PDM's is shown, and replaced (kept as
+#     .bak) unless you say no: the shared login needs them;
 #   - cisco-pdm is restarted, apache2 only if Cisco PDM's snippets or www-data's groups changed;
 #   - "cisco-pdm check --login" tells, at the end, whether the shared login answers.
 #
-# No secret file at any point: the login, CUCM's settings and the time zone are cisco-apps'; every
-# other setting is set on Cisco PDM's pages.
-#
 # --dry-run: says what each step would do, changes nothing (it may be run as any user).
-#
-# Not yet tried on a real server: read the output of --dry-run first.
 
 set -euo pipefail
 
@@ -148,7 +145,7 @@ check_system() {
     else
         warn "this script is written for Debian 13, not ${id:-an unknown system} ${version}"
         if [ "$DRY_RUN" = 0 ]; then
-            ask "Continue anyway?" n || die "stopped: nothing was changed"
+            ask "Continue anyway?" n || die "this server is not Debian 13"
         fi
     fi
     if [ ! -d /run/systemd/system ]; then
@@ -208,25 +205,9 @@ cucm_set_up() {
     note "without --dry-run: it stops here"
 }
 
-ask_host() {
-    local default answer
-    default=${HOST:-$APPS_HOST}
-    if [ -z "$default" ]; then
-        default=$(hostname -f 2>/dev/null || hostname 2>/dev/null || true)
-    fi
-    default=$(lower "$default")
-    if [ -z "$HOST" ] && [ "$DRY_RUN" = 0 ] && [ -t 0 ]; then
-        read -r -p "Host name of Cisco PDM (the config page and the phones' service) [$default]: " answer || answer=""
-        HOST=${answer:-$default}
-    else
-        HOST=$default
-    fi
-    HOST=$(lower "$HOST")
-}
-
 # The host's name, before anything is changed (the bootstrap file and Apache's snippets are written
-# for it): once installed, the one of the bootstrap file's web.admin_base_url (another --host is
-# refused); else --host, or asked (default: cisco-apps' host). Always in lower case.
+# for it), never asked: once installed, the one of the bootstrap file's web.admin_base_url (another
+# --host is refused); else --host, else cisco-apps' host. Always in lower case.
 find_host() {
     say "The host's name"
     local found=""
@@ -247,7 +228,9 @@ find_host() {
         HOST=$found
         note "$HOST (web.admin_base_url in $CONFIG)"
     else
-        ask_host
+        HOST=${HOST:-$APPS_HOST}
+        [ -n "$HOST" ] ||
+            die "no host name: cisco-apps-update --host gives none; give one with --host, e.g. --host svc.example.net"
     fi
     valid_host "$HOST" || die "not a full host name: '$HOST' (give one with --host, e.g. --host svc.example.net)"
     if [ -z "$SITE" ]; then
@@ -301,7 +284,7 @@ copy_code() {
         fi
         return
     fi
-    if [ "$CHECKOUT" = "$SRC" ]; then
+    if [ "$CHECKOUT" -ef "$SRC" ]; then   # the same folder, however its path is written
         note "running from $SRC: the code is already there"
         return
     fi
@@ -344,9 +327,8 @@ python_env() {
         warn "Cisco PDM needs Python 3.11 or later: python3 is missing here, or older"
     fi
     [ -x "$VENV/bin/python" ] || run python3 -m venv "$VENV"
-    # pip builds in $SRC, a git clone kept from one install to the next: setuptools reuses its build/
-    # and never removes a file from it, so a module deleted upstream would stay in the wheel after a
-    # git pull. A clean build each time.
+    # pip builds in $SRC: run from there again (a git clone, updated), setuptools reuses its build/ and
+    # never removes a file from it, so a module deleted upstream would stay in the wheel.
     run rm -rf "$SRC/build" "$CISCO_APPS_CLIENT/build"
     # cisco-apps' library first, from its folder: it is on no package index.
     run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$CISCO_APPS_CLIENT"
@@ -452,17 +434,20 @@ service() {
     fi
     # Where it listens, as the kept config.toml says (an existing install may use another socket,
     # or TCP: listen_socket = "").
-    local i sock
+    # Up for 3 s in a row: on its very first start it takes CUCM's settings from cisco-apps, stops (status 75), and
+    # systemd starts it again 5 s later.
+    local i sock up=0
     sock=$(sed -n 's|^[[:space:]]*listen_socket[[:space:]]*=[[:space:]]*"\([^"]*\)".*|\1|p' "$CONFIG" | head -n 1)
-    for i in $(seq 1 30); do
-        if [ -n "$sock" ]; then
-            [ -S "$sock" ] && break
+    for i in $(seq 1 90); do
+        if { [ -z "$sock" ] || [ -S "$sock" ]; } && systemctl is-active --quiet cisco-pdm; then
+            up=$((up + 1))
         else
-            systemctl is-active --quiet cisco-pdm && break
+            up=0
         fi
+        [ "$up" -lt 6 ] || break
         sleep 0.5
     done
-    if { [ -n "$sock" ] && [ ! -S "$sock" ]; } || ! systemctl is-active --quiet cisco-pdm; then
+    if [ "$up" -lt 6 ]; then
         journalctl -u cisco-pdm -n 30 --no-pager || true
         die "Cisco PDM did not start (above: its last log lines; systemctl status cisco-pdm)"
     fi

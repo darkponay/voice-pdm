@@ -20,9 +20,7 @@ the caller's name on incoming and outgoing calls.
 > Stalwart address books as sources, and one CUCM IP Phone Service per line
 > directory (see "Directory sync": written by a job an admin starts on the config
 > page, or from the command line). The directory sync has been tried on a real
-> CUCM, and Stalwart address books on a real Stalwart server. The installer
-> (`deploy/install.sh`) has not been tried on a real server yet, nor version 0.2, which uses
-> the login and the CUCM settings of cisco-apps.
+> CUCM, and Stalwart address books on a real Stalwart server.
 
 ## How it decides what a phone shows
 
@@ -51,138 +49,106 @@ the caller's name on incoming and outgoing calls.
 - A phone's screens are in the language of its User Locale in CUCM (see
   "Phone languages").
 
-## Install on Debian 13 (behind Apache)
+## Install
 
-Cisco PDM runs on a host set up by cisco-apps, the foundation of the host's Cisco
-applications: it installs every system package they need (Apache and its
-modules, Python, `git`, `sudo`...), the host's two sites and CUCM's images, and
-makes the host's login page, `https://<host>/`, which every application shares. Install
-cisco-apps first (https://github.com/darkponay/cisco-apps, its README.md, "Install
-on Debian 13"), at level 7 or later (cisco-apps 1.1.0): the shared login, CUCM's settings, and the
-library with the common parts of the pages. Do its setup too (the connection to CUCM, the
-administrators, the time zone): Cisco PDM has none of its own. The CUCM account given there
-must be able to do what Cisco PDM does (see "CUCM setup" below). Cisco PDM's installer
-stops before any change if cisco-apps is missing or older, and never installs a system
-package itself (`git`, to clone Cisco PDM, comes with cisco-apps).
+1. cisco-apps, installed and set up, once for all the applications of the server:
+   https://github.com/darkponay/cisco-apps, version 1.2.0 or later (its README.md, "Install
+   on Debian 13"). The CUCM account set there needs the roles of "CUCM setup" below.
+2. In Cisco Apps Administration, **Software Upgrades > Install/Upgrade**: paste this link,
+   **Next**, **Install**.
 
-Then, as root (`su -` or `sudo -i` first if you log in with another
-account), clone Cisco PDM's public repository and run its installer:
+   `https://github.com/darkponay/cisco-pdm`
 
-```bash
-git clone https://github.com/darkponay/cisco-pdm.git /opt/cisco-pdm/src
-bash /opt/cisco-pdm/src/deploy/install.sh --dry-run   # what it would do; nothing is changed
-bash /opt/cisco-pdm/src/deploy/install.sh
-```
+Cisco PDM is then in the Navigation menu. There is nothing else to do on the server, and
+nothing is asked: the host's name, the login, the administrators, the connection to CUCM and
+the time zone are cisco-apps'.
 
-The installer checks cisco-apps, then asks for the service's host name (default:
-cisco-apps' host, `cisco-apps-update --host`; or `--host svc.example.net`). The
-name is checked before anything is changed, in lower case; on an existing install
-it is the one of its bootstrap file (`web.admin_base_url`), and another `--host`
-is refused. Then:
+The same on the server's command line, as root: `cisco-apps-install https://github.com/darkponay/cisco-pdm`
 
-1. creates the system user `cisco-pdm`;
-2. installs cisco-apps' library (`/opt/cisco-apps/src/client`) and its clone, `/opt/cisco-pdm/src`, as it is (run from another copy of the
-   repository, `bash path/to/cisco-pdm/deploy/install.sh`, it copies that copy
-   there instead, owned by root), in `/opt/cisco-pdm/venv`, and
-   links `/usr/local/bin/cisco-pdm`;
-3. creates `/var/lib/cisco-pdm` (mode 700, owned by `cisco-pdm`), the database's
-   folder;
-4. writes `/etc/cisco-pdm/config.toml`, the bootstrap file (see "Configuration
-   and secrets"), for that host name. One that is already there is never
-   overwritten;
-5. writes Cisco PDM's product file, `/etc/cisco-apps.d/cisco-pdm.toml` (`shared_login = true`), and
-   runs `cisco-apps-update`, which opens the login and CUCM's settings to Cisco PDM and lists it in
-   the "Navigation" menu;
-6. installs the systemd unit `cisco-pdm.service`, enables it and (re)starts it;
-7. adds Cisco PDM's two Apache snippets to cisco-apps' sites (see "Service,
-   Apache and checks"), written for that host name: `cisco-pdm.conf` to the
-   port-80 site's folder (the phones) and `cisco-pdm-ssl.conf` to the HTTPS
-   site's (the config page), `/etc/apache2/svc.d/` and `/etc/apache2/svc-ssl.d/`
-   for `svc.example.net` (`cisco-apps-update --site` names them), and puts
-   `www-data` in the `cisco-pdm` group. A snippet already there that differs
-   from Cisco PDM's is shown, and replaced (kept as `.bak`) unless you say no: the login needs them.
-   Apache is restarted (after `apache2ctl configtest`) only if a snippet or
-   `www-data`'s groups changed; if Apache refuses Cisco PDM's snippets, they are
-   taken back, the replaced ones from their `.bak`, and Apache is not restarted.
-   Its modules, sites and certificate are cisco-apps';
-8. checks that the login answers (`cisco-pdm check --login`).
+By hand, for development, as root, from a copy of the repository: `bash deploy/install.sh`
+(`--dry-run`: what it would do; nothing is changed).
 
-No secret file at any point: CUCM's settings are cisco-apps', every other setting is set on
-the config page. To update Cisco PDM, see "Upgrade an existing install". The
-installer has not been tried on a real server yet: read its `--dry-run` first.
+What the installer (`deploy/install.sh`) does, in this order:
+
+1. stops before any change if cisco-apps is missing or older than level 7
+   (`cisco-apps-update --require 7`); once Cisco PDM is installed, also while CUCM does not
+   work in cisco-apps: without it, the phones would lose their directories;
+2. creates the system user `cisco-pdm`;
+3. copies the code to `/opt/cisco-pdm/src` (owned by root), installs cisco-apps' library
+   (`/opt/cisco-apps/src/client`) and Cisco PDM in `/opt/cisco-pdm/venv` (their Python
+   libraries come from PyPI), and links `/usr/local/bin/cisco-pdm`;
+4. creates `/var/lib/cisco-pdm` (mode 700, owned by `cisco-pdm`), the database's folder;
+5. writes `/etc/cisco-pdm/config.toml`, the bootstrap file (see "Configuration and
+   secrets"), for cisco-apps' host name (`cisco-apps-update --host`). One already there is
+   never overwritten, and its host name stays;
+6. writes the product file, `/etc/cisco-apps.d/cisco-pdm.toml` (`shared_login = true`), and
+   runs `cisco-apps-update`, which opens the login and CUCM's settings to Cisco PDM and
+   lists it in the "Navigation" menu;
+7. installs the systemd unit `cisco-pdm.service`, enables it and (re)starts it. The one it
+   replaces is kept as `cisco-pdm.service.old`: local changes go in a drop-in
+   (`systemctl edit cisco-pdm`);
+8. adds `www-data` to the `cisco-pdm` group and Cisco PDM's two Apache snippets,
+   `/etc/apache2/<site>.d/cisco-pdm.conf` and `/etc/apache2/<site>-ssl.d/cisco-pdm-ssl.conf`
+   (`<site>`: cisco-apps' site, `cisco-apps-update --site`), and restarts Apache only when
+   they or the group changed, after `apache2ctl configtest`. If Apache refuses them, they
+   are taken back;
+9. checks that the login answers (`cisco-pdm check --login`).
+
+A snippet or a product file that differs from Cisco PDM's is replaced, and kept as `.bak`:
+the login needs this version's. Your own Apache lines belong in a file of your own in the same folder
+(`/etc/apache2/svc.d/local.conf`). The Debian packages, Apache's modules, the host's two sites,
+their certificate and CUCM's images are cisco-apps': Cisco PDM's installer never changes
+them, nor the other applications' files. No secret file at any point: Cisco PDM's own
+settings are set on its pages.
 
 ### First setup
 
-Open `https://svc.example.net/`, choose "Cisco Phone Directories Manager" in Navigation and log
-in with a CUCM administrator's account (while cisco-apps is not set up, that page opens its
-setup). Until CUCM is set up there, Cisco PDM reads nothing, tells the phones that the service is
-not available, and `/health` says `"ready": false`; it starts by itself once it is.
+Open `https://svc.example.net/` and choose "Cisco Phone Directories Manager" in Navigation. Then:
 
-Look at **System > Phone Settings**: Cisco PDM's address for phones (`web.phone_base_url`,
-`http://` and the config page's address by default), the country of national numbers, the dial
-format and the outside prefix. Then run `cisco-pdm check`. The line directories reach the phones
-once an admin starts the directory sync job on "System > Directory Sync Jobs" (see
-"Directory sync"): it writes each line number's CUCM IP Phone Service and the
-phones' subscriptions to it.
+1. **System > Phone Settings**: the country of national numbers, the dial format and the
+   outside prefix. Cisco PDM's address for phones (`web.phone_base_url`) is right by
+   default: `http://svc.example.net/pdm`.
+2. Give the directories their sources (**Directory > Line Directory**, **Directory >
+   Additional Directory**).
+3. **System > Directory Sync Jobs**, Start Processing: the job writes each line number's CUCM
+   IP Phone Service and the phones' subscriptions to it (see "Directory sync"). Until then,
+   the line directories do not reach the phones.
 
-### Upgrade an existing install
+The help (**Help > Contents**, "To begin") takes you through it. `sudo -u cisco-pdm cisco-pdm
+check` says whether CUCM lets Cisco PDM read what it needs.
 
-cisco-apps first: this version of Cisco PDM needs its level 7 (cisco-apps 1.1.0 or
-later), with its setup done. Upgrade cisco-apps first whenever Cisco PDM needs
-a higher level of it (its README.md, "Upgrade"), or install it if this host does
-not have it yet (its README.md, "Install on Debian 13"; it takes over the host's
-two Apache sites of an earlier Cisco PDM, see below). Then, as root:
+### Upgrade
 
-```bash
-git -C /opt/cisco-pdm/src pull --ff-only
-bash /opt/cisco-pdm/src/deploy/install.sh --dry-run   # what it would do; nothing is changed
-bash /opt/cisco-pdm/src/deploy/install.sh
-```
+The same as the install, with the same link: **Software Upgrades > Install/Upgrade** (or,
+on the server's command line,
+`cisco-apps-install https://github.com/darkponay/cisco-pdm`). The page shows the version
+installed and the one it found. When Cisco PDM needs a newer cisco-apps, it says so:
+upgrade cisco-apps first, in the same way (https://github.com/darkponay/cisco-apps). A
+cisco-apps older than 1.2.0 has neither this page nor this command: upgrade it by hand,
+once, as its README.md says ("Upgrade").
 
-An earlier install whose `/opt/cisco-pdm/src` is a copy, not a clone (it has no
-`.git` folder): move it aside and clone, then run the installer as above:
+The settings and the data stay; cisco-pdm restarts. The installer stops, before any
+change, while CUCM does not work in cisco-apps. If you limited the addresses in
+`cisco-pdm.conf` itself (0.2.0 and before), first put these lines in a file of your own,
+`/etc/apache2/svc.d/local.conf`: the upgrade replaces `cisco-pdm.conf`, and keeps yours as
+`.bak`.
 
-```bash
-mv /opt/cisco-pdm/src /opt/cisco-pdm/src.copy   # delete it once the new install runs
-git clone https://github.com/darkponay/cisco-pdm.git /opt/cisco-pdm/src
-```
-
-What it does with what it finds:
-- the host's name is the one of `web.admin_base_url` in `/etc/cisco-pdm/config.toml`
-  (another `--host` is refused: edit `web.admin_base_url` first to move Cisco PDM);
-- `/etc/cisco-pdm/config.toml` is left as it is (a setting of the config page
-  still in it is ignored: `cisco-pdm check` and `cisco-pdm settings` name it);
-- the systemd unit is replaced by Cisco PDM's; the one it replaces is kept as
-  `/etc/systemd/system/cisco-pdm.service.old`. Local changes go in a drop-in:
-  `systemctl edit cisco-pdm`;
-- an Apache snippet or a product file that differs from Cisco PDM's is shown, and replaced (kept
-  as `.bak`) unless you say no: the login needs this version's;
-- the host's sites, `sites-available/svc.conf` and `svc-ssl.conf` for
-  `svc.example.net`, which an earlier Cisco PDM placed, are now cisco-apps':
-  its installer shows how they differ from its own, and replaces them if you say
-  so. Cisco PDM's installer no longer enables Apache modules or sites, nor
-  checks the certificate;
-- it writes Cisco PDM's product file and runs `cisco-apps-update`: "Navigation" lists Cisco PDM;
-- cisco-pdm is restarted; apache2 only if a snippet or `www-data`'s groups
-  changed;
-- it links `/usr/local/bin/cisco-pdm`, which `sudo -u cisco-pdm cisco-pdm ...`
-  needs (by hand: `ln -s /opt/cisco-pdm/venv/bin/cisco-pdm /usr/local/bin/cisco-pdm`);
-- it checks that the login answers.
-
-From version 0.1, which had a login page and CUCM settings of its own: set up cisco-apps first
-(its wizard); the installer stops, before any change, while it is not. The account set there needs the
-roles listed in "The account (AXL and RisPort70)" below, `Standard SERVICEABILITY Read Only` included:
-without it, the phones wait. The simplest is to give cisco-apps the account Cisco PDM had, `cisco-pdm-api`.
-The database is upgraded when the new version starts: the directories, their
-sources and contacts, the Stalwart servers, the directory sync's state and the other settings
-stay; the CUCM settings, the CUCM account's password, the administrators and the time zone are
-deleted, as cisco-apps has its own; so are the RisPort70 nodes, if any were set (the publisher answers for
-the whole cluster): to set them again, first paste their certificates in cisco-apps' "CUCM Certificate" if
-they are self-signed. If cisco-apps names another publisher than Cisco PDM had, the directory sync
-job is stopped: Start Processing again once you have checked it. That cannot be undone: to be able to go back, copy
-`/var/lib/cisco-pdm` first (`systemctl stop cisco-pdm`, then `cp -a`). In CUCM, the account
-`cisco-pdm-api` and the `Cisco PDM API` access control group are no longer used, unless cisco-apps
-uses that account.
+Version 0.1 had a login page and CUCM settings of its own. The account set in cisco-apps
+needs the roles listed in "The account (AXL and RisPort70)" below,
+`Standard SERVICEABILITY Read Only` included: without it, the phones wait. The simplest is
+to give cisco-apps the account Cisco PDM had, `cisco-pdm-api`. The database is upgraded
+when the new version starts: the directories, their sources and contacts, the Stalwart
+servers, the directory sync's state and the other settings stay; the CUCM settings, the
+CUCM account's password, the administrators and the time zone are deleted, as cisco-apps
+has its own; so are the RisPort70 nodes, if any were set (the publisher answers for the
+whole cluster): to set them again, first paste their certificates in cisco-apps' "CUCM
+Certificate" if they are self-signed. If cisco-apps names another publisher than Cisco PDM
+had, the directory sync job is stopped: Start Processing again once you have checked it.
+That cannot be undone: to be able to go back, copy `/var/lib/cisco-pdm` first
+(`systemctl stop cisco-pdm`, `cp -a`, then `systemctl start cisco-pdm`: the installation
+keeps a copy of the installed version only when it runs). In CUCM, the account
+`cisco-pdm-api` and the `Cisco PDM API` access control group are no longer used, unless
+cisco-apps uses that account.
 
 This version reads only the bootstrap settings from `config.toml`
 (`database.path`, `web.listen_socket`, `web.listen_host`, `web.listen_port`,
@@ -263,6 +229,7 @@ rm -rf /etc/systemd/system/cisco-pdm.service.d   # a drop-in (systemctl edit cis
 systemctl daemon-reload
 rm -f /usr/local/bin/cisco-pdm
 rm -rf /opt/cisco-pdm /etc/cisco-pdm /var/lib/cisco-pdm
+rm -rf /var/backups/cisco-apps/cisco-pdm         # cisco-apps-install's copy of the previous version and its database
 userdel cisco-pdm                                # and its group, cisco-pdm (www-data left it above)
 ```
 
@@ -315,15 +282,7 @@ label (`cisco-apps-update --site`): `svc` (port 80) and `svc-ssl` (port 443) for
 `/etc/apache2/svc.d/` and `/etc/apache2/svc-ssl.d/`, and Cisco PDM adds one to
 each, from `deploy/apache/`. The installer does this, with the snippets written
 for its host name: in them, it replaces the example host `svc.example.net` with
-the host name, and the sites' name `svc` with cisco-apps'. By hand, with the same
-replacements (here for `svc.example.net`):
-
-```bash
-usermod -aG cisco-pdm www-data                 # lets Apache open the socket
-cp /opt/cisco-pdm/src/deploy/apache/cisco-pdm.conf /etc/apache2/svc.d/
-cp /opt/cisco-pdm/src/deploy/apache/cisco-pdm-ssl.conf /etc/apache2/svc-ssl.d/
-apache2ctl configtest && systemctl restart apache2
-```
+the host name, and the sites' name `svc` with cisco-apps'.
 
 - `cisco-pdm.conf` (port 80): the phones' screens, `/pdm/phone/`, logged without
   their query string; any other `/pdm/` address is sent to HTTPS;
@@ -1306,7 +1265,7 @@ on a page, logged or printed by a command.
 
 Unknown or misspelled settings in the file are refused, so a typo never falls
 back to a default silently. What an older version's settings still in the file
-do: see "Upgrade an existing install".
+do: see "Upgrade".
 
 ## Commands
 

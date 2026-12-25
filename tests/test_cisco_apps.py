@@ -219,7 +219,7 @@ def test_the_host_is_the_bootstrap_files_once_installed_in_lower_case(tmp_path):
 
 @needs_bash
 def test_a_new_install_takes_host_or_cisco_apps_host_in_lower_case(tmp_path):
-    result = find(tmp_path)  # no bootstrap file, no --host: cisco-apps' host (no terminal: the default)
+    result = find(tmp_path)  # no bootstrap file, no --host: cisco-apps' host
     assert result.returncode == 0, result.stderr
     assert "HOST=svc.example.net SITE=svc." in result.stdout and "WARNING" not in result.stderr
     assert "http://svc.example.net/pdm/phone/ (the phones), https://svc.example.net/pdm/ (the config page)" in said(
@@ -252,9 +252,28 @@ def test_a_dry_run_without_cisco_apps_takes_the_hosts_first_label_as_the_sites_n
     assert "cisco-apps' sites taken as pdm and pdm-ssl (the host's first label) for this dry run" in said(result)
 
 
+@needs_bash
+def test_the_host_name_is_never_asked_and_the_installer_stops_without_one(tmp_path):
+    """--host, else cisco-apps' host: neither gives one, a clear stop before any change (a dry run too)."""
+    stop = "error: no host name: cisco-apps-update --host gives none; give one with --host, e.g. --host svc.example.net"
+    result = installer(tmp_path, 'cisco_apps; find_host; echo "HOST=$HOST"', cisco_apps=False, DRY_RUN="1")
+    assert result.returncode == 1 and "HOST=" not in result.stdout and result.stderr.strip().endswith(stop)
+    for dry_run in ("0", "1"):
+        result = find(tmp_path, dry_run=dry_run, FAKE_HOST="")
+        assert result.returncode == 1 and "HOST=" not in result.stdout, dry_run
+        assert result.stderr.strip().endswith(stop), dry_run
+    result = find(tmp_path, "Svc.Example.Net", FAKE_HOST="")
+    assert result.returncode == 0 and "HOST=svc.example.net " in result.stdout, result.stderr
+    # Nor is it at a terminal: the only question the script reads an answer to is ask()'s, yes or no.
+    code = [line.strip() for line in script_lines() if not line.lstrip().startswith("#")]
+    assert [line for line in code if line.startswith("read ")] == [
+        'read -r -p "$question [$hint] " answer || answer=""']
+    assert not any("hostname" in line for line in code)
+
+
 def test_the_bootstrap_file_has_no_host_logic_left():
     body = body_of("bootstrap_file")
-    assert "ask_host" not in body and "admin_base_url" not in body and "found" not in body
+    assert "admin_base_url" not in body and "found" not in body
     assert '"$HOST"' in body  # find_host()'s, checked before
 
 
@@ -301,8 +320,8 @@ def test_the_installer_installs_no_system_package():
 
 @needs_bash
 def test_the_python_environment_is_built_without_an_earlier_builds_files(tmp_path):
-    # $SRC is a git clone kept from one install to the next: setuptools would reuse its build/, and a module
-    # deleted upstream would stay in the wheel. It is removed just before pip builds.
+    # Run from $SRC again (a clone, updated), setuptools would reuse its build/, and a module deleted upstream
+    # would stay in the wheel. It is removed just before pip builds.
     result = installer(tmp_path, "python_env; echo DONE", DRY_RUN="1")
     assert result.returncode == 0, result.stderr
     steps = [line for line in said(result).split("\n") if line.startswith("would run: ")]
@@ -318,6 +337,36 @@ def test_the_library_is_never_asked_of_a_package_index():
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     wanted = [*project["dependencies"], *(d for extra in project.get("optional-dependencies", {}).values() for d in extra)]
     assert wanted and not any("cisco" in d.lower().replace("_", "-") for d in wanted)
+
+
+@needs_bash
+def test_run_from_its_own_folder_the_installer_uses_the_code_where_it_is(tmp_path):
+    """/opt/cisco-pdm/src/deploy/install.sh run again by hand: the code is never copied onto itself (a clone would
+    lose its .git), however its path is written."""
+    (tmp_path / "opt/cisco-pdm/src/.git").mkdir(parents=True)
+    for checkout in ("opt/cisco-pdm/src", "opt/cisco-pdm/./src"):
+        result = installer(tmp_path, "copy_code; echo DONE", DRY_RUN="0", FROM="copy", CHECKOUT=checkout)
+        assert result.returncode == 0, result.stderr
+        assert "running from opt/cisco-pdm/src: the code is already there" in said(result)
+        assert "DONE" in result.stdout and "WARNING" not in result.stderr
+    assert (tmp_path / "opt/cisco-pdm/src/.git").is_dir() and not (tmp_path / "opt/cisco-pdm/src.new").exists()
+
+
+def test_the_readme_installs_and_upgrades_from_cisco_apps_administration():
+    """The repository's link, pasted in Software Upgrades > Install/Upgrade: cisco-apps fetches the code and installs
+    it, and gives the host's name, the login, the administrators, CUCM's settings and the time zone."""
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    link = "https://github.com/darkponay/cisco-pdm"
+    assert f'REPO_URL="{link}.git"' in script_lines()  # the installer's default, run alone
+    install = readme[readme.index("\n## Install\n"):readme.index("\n### First setup\n")]
+    assert "https://github.com/darkponay/cisco-apps, version 1.2.0 or later" in install
+    assert f"\n   `{link}`\n" in install and "`bash deploy/install.sh`" in install
+    upgrade = readme[readme.index("\n### Upgrade\n"):readme.index("\n### Uninstall\n")]
+    for part in (install, upgrade):
+        assert "**Software Upgrades > Install/Upgrade**" in part and f"`cisco-apps-install {link}`" in part
+    # Nothing to copy, to fetch or to install by hand.
+    for absent in ("git clone", "git -C", " archive ", "ssh ", "apt-get", "/home/", "setup code"):
+        assert absent not in readme, absent
 
 
 @needs_bash
@@ -631,3 +680,22 @@ def test_snippets_apache_refuses_are_taken_back(tmp_path):
     assert "etc/apache2/svc.d/cisco-pdm.conf: unchanged" in said(result)
     assert (tmp_path / "etc/apache2/svc.d/cisco-pdm.conf").exists()
     assert "systemctl restart" not in result.stdout
+
+
+@needs_bash
+@pytest.mark.parametrize("states, starts", [
+    ("1111111", True),
+    ("011" + "0" * 12 + "1" * 7, True),  # its very first start: CUCM's settings, status 75, and again 5 s later
+    ("0" * 30 + "1" * 7, True),          # a slow server
+    ("0", False),
+    ("1110" * 40, False),                # it stops each time
+])
+def test_the_service_must_stay_up_and_not_only_start(tmp_path, states, starts):
+    """states: what systemd says of it every half second; the last one goes on."""
+    (tmp_path / "config.toml").write_text('[web]\nlisten_socket = ""\n', encoding="utf-8")
+    stubs = f"""STATES={states}; T=0; DRY_RUN=0; UNIT=unit; CODE=/none; CONFIG=config.toml
+run() {{ :; }}; journalctl() {{ echo its-last-lines; }}; sleep() {{ T=$((T + 1)); }}
+systemctl() {{ local at=$T; [ "$at" -lt "${{#STATES}}" ] || at=$((${{#STATES}} - 1)); [ "${{STATES:at:1}}" = 1 ]; }}"""
+    result = installer(tmp_path, f"{stubs}\nservice")
+    assert (result.returncode == 0) == starts, result.stdout + result.stderr
+    assert ("Cisco PDM did not start" in result.stderr) != starts
