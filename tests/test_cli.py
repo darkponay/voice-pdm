@@ -3,17 +3,18 @@ import asyncio
 import dataclasses
 from pathlib import Path
 
+from ciscoapps_client.testing import FakeCiscoApps
+
 from ciscopdm import cli, config
 from ciscopdm.cucm import linejob, soap
 from ciscopdm.cucm.inventory import load_inventory
+from tests.conftest import SHARED
 from tests.test_inventory import FakeAxl
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 # The settings the tests' Cisco PDM has on its config page (the database's): the example file
 # holds only the bootstrap settings.
 EXAMPLE_SETTINGS = {
-    "cucm.publisher": "cucm-pub.example.net",
-    "cucm.api_user": "cisco-pdm-api",
     "web.phone_base_url": "http://svc.example.net/pdm",
 }
 
@@ -28,6 +29,9 @@ class FakeContext(cli.Context):
         super().__init__(cfg)
         self._axl = FakeAxl()
         self._ris = FailingRis()
+        self._shared = SHARED  # CUCM is the fake one: set up
+        self.fake = FakeCiscoApps("cisco-pdm", password=True)  # the common login, as `check` asks it
+        self._apps = self.fake.client()
         self._db = db
         # The local service's /health (never asked for real): running with the saved settings.
         self.health = {"ready": True, "line_settings": linejob.line_settings(cfg), cli.HEALTH_STOPPED: [],
@@ -38,9 +42,6 @@ class FakeContext(cli.Context):
 
     async def local_health(self):
         return self.health
-
-    def cucm_missing(self):
-        return []  # CUCM is the fake one: set up (no password needed)
 
     async def aclose(self):
         if self._store is not None:
@@ -99,8 +100,8 @@ def test_the_example_sets_no_stalwart_server_and_says_where_they_are():
     file has no [[stalwart]] block (not even commented) and no secret for them."""
     text = EXAMPLE.read_text(encoding="utf-8")
     assert "[[stalwart]]" not in text and "stalwart_" not in text
-    assert "set on the config page (System > Stalwart Servers)" in " ".join(
-        line.lstrip("# ") for line in text.splitlines())
+    words = " ".join(line.lstrip("# ") for line in text.splitlines())
+    assert "set on the config page" in words and "System > Stalwart Servers" in words
     assert config.load(EXAMPLE).notes == ()  # nothing obsolete in it
 
 

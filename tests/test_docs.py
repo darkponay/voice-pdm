@@ -29,7 +29,7 @@ from ciscopdm.web.settings import PAGES
 ROOT = Path(__file__).resolve().parents[1]
 README = (ROOT / "README.md").read_text(encoding="utf-8")
 HELP = ROOT / "src" / "ciscopdm" / "web" / "templates" / "help"
-HELP_OF_PAGE = {"cucm": "cucm-settings", "phones": "phone-settings", "access": "site-access"}
+HELP_OF_PAGE = {"cucm": "cucm-refresh", "phones": "phone-settings"}
 
 
 def flat(text: str) -> str:
@@ -120,7 +120,7 @@ def test_the_directory_sync_interval_is_documented_with_its_default_its_range_an
     assert "3 a pass at most, and 3 every 10 minutes at most whatever the interval" in jobs
     assert "phones that are not registered are written 3 every 10 minutes at most" in phones
     # The user took Phone and Line Refresh for it: its entry says it is not.
-    cucm = flat((HELP / "cucm-settings.html").read_text(encoding="utf-8"))
+    cucm = flat((HELP / "cucm-refresh.html").read_text(encoding="utf-8"))
     assert f"It does not set when the directory sync job runs: its passes read CUCM afresh at their own interval, " \
            f"{label} on" in cucm
     # No text of the docs gives the old fixed period any more.
@@ -193,13 +193,13 @@ def test_the_readme_quotes_the_refusals_as_the_commands_and_the_page_give_them()
     record = LineInFlight(1, "phone", at("2026-11-30 10:00:00"), device="SEP00AA00000001")
     flying = cli._in_flight_refusal(record)
     texts = [
-        cli.LOCK_TAKEN, cli.JOB_STARTED, cli.NOT_APPLIED, cli.SETUP_MODE_LINE, no_health, before, after,
+        cli.LOCK_TAKEN, cli.JOB_STARTED, cli.NOT_APPLIED, no_health, before, after,
         "the job's write ", flying[flying.index(" is not settled"):],
         f"do not run any cisco-pdm command that contacts CUCM for the next {soap.AUTH_RETRY_SECONDS // 60} minutes",
         f"): {cli.NOTHING_SENT}. The list now:",
-        linejob.START_SETUP, linejob.START_NO_CUCM, linejob.START_NO_BASE_URL, linejob.START_PAUSED,
+        linejob.START_NO_CUCM, linejob.START_NO_BASE_URL, linejob.START_PAUSED,
         linejob.START_CLI, linejob.CRASHED_TWICE, linejob.MOVED,
-        linejob.RUN_SETUP, linejob.RUN_NO_CUCM, linejob.RUN_NO_BASE_URL, linejob.RUN_PAUSED, linejob.RUN_CLI,
+        linejob.RUN_NO_CUCM, linejob.RUN_NO_BASE_URL, linejob.RUN_PAUSED, linejob.RUN_CLI,
         linejob.RUN_BRAKED, linejob.RUN_REASON, linejob.RUN_NOT_STORED, linejob.RUN_ASKED,
         "the pass in progress ends after SEP…: no other pass was run",
     ]

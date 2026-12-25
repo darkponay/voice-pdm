@@ -29,11 +29,11 @@
   <div class="band-stripe-b"></div>
 </div>
 <div class="home-login">
-  {%- if previous_login %}User {{ session.userid }} last logged in to Cisco PDM on {{ previous_login[0]|long_when }}, from {{ previous_login[1] }} using HTTPS
-  {%- else %}User {{ session.userid }} has no earlier login to Cisco PDM on record.{% endif %}</div>
+  {%- if previous_login %}User {{ session.userid }} last logged in to this server on {{ previous_login[0]|long_when }}, from {{ previous_login[1] }} using HTTPS
+  {%- else %}User {{ session.userid }} has no earlier login to this server on record.{% endif %}</div>
 <div class="home-notice">
   <p>Cisco PDM {{ version }}<br>Not a Cisco product.</p>
-  <p>Cisco PDM gives the Cisco IP phones of this CUCM cluster their directories: a directory for each line, and additional directories. It reads CUCM with its own account (AXL, RisPort70) and checks administrators' passwords through CUCM.</p>
+  <p>Cisco PDM gives the Cisco IP phones of this CUCM cluster their directories: a directory for each line, and additional directories. It reads CUCM (AXL, RisPort70) with the account set on Cisco Apps Administration.</p>
   <p>The Cisco images on these pages come from the CUCM publisher's own theme files.</p>
   {%- set help = "For information about Cisco PDM please see its {link}.".split("{link}") %}
   <p>{{ help[0] }}<a href="{{ base }}/help/" target="HelpSystem">Online Help</a>{{ help[1] }}</p>

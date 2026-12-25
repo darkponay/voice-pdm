@@ -1,226 +1,168 @@
-"""The config page (admins only): login through CUCM, sessions, CSRF, directories, CSV uploads."""
+"""The config page (admins only): the host's common login, CSRF, directories, CSV uploads. What every
+application does alike (who may see a page, Logout, the inactivity box) is tested with the library, in
+cisco-apps; here, that Cisco PDM uses it."""
 
-import asyncio
 import dataclasses
 import html
 import re
 
-import httpx
 import pytest
+from ciscoapps_client import COOKIE
+from ciscoapps_client.testing import APPS, FakeCiscoApps
 from starlette.testclient import TestClient
 
 from ciscopdm import config
-from ciscopdm.cucm.admins import admins_from_rows
-from ciscopdm.cucm.logins import ACCEPTED, NO_ROLE, REFUSED, LoginError, LoginResult
-from ciscopdm.cucm.uds import UdsClient, UdsError, UdsNoAccess, UdsUser, basic_auth_header, valid_userid
 from ciscopdm.server import create_app
-from ciscopdm.web import sessions as sessions_module
-from ciscopdm.web.sessions import LoginThrottle, SessionStore
-from ciscopdm.web.views import COOKIE, MAX_UPLOAD, AdminViews
+from ciscopdm.sources.csvfile import skipped_note
+from ciscopdm.web.views import MAX_UPLOAD, AdminViews
 from tests.test_phone import EXAMPLE, make_state
 
+SITE = "https://testserver"
+LOGIN = f"{SITE}/?app=cisco-pdm"  # the host's login page, Cisco PDM chosen
 BASE = "https://testserver/ui"
 ORIGIN = {"Origin": "https://testserver"}
 CSV = "Nom;Téléphone\nDupont Jean;01 23 45 67 89\nMartin Paul;06 12 34 56 78\n".encode()
 
 
-class FakeUds:
-    def __init__(self, users=None, error=None):
-        self.users = users or {"gbernard": "secret"}
-        self.error = error
-        self.calls = 0
-        self.asked = []
-        self.delay = 0.0
-
-    async def authenticate(self, userid, password):
-        self.calls += 1
-        self.asked.append(userid)
-        if self.delay:
-            await asyncio.sleep(self.delay)
-        if self.error == "no-access":
-            raise UdsNoAccess(userid)
-        if self.error == "unreachable":
-            raise UdsError("no connection", delivered=False)
-        if self.error:
-            raise UdsError(self.error)  # e.g. a timeout after the request was sent
-        if self.users.get(userid) == password:
-            return UdsUser(userid, "Gabriel Bernard")
-        return None
+def web_state(tmp_path, fake=None, socket=True):
+    """Cisco PDM's state with its config page at BASE; cisco-apps is `fake`."""
+    fake = fake or FakeCiscoApps("cisco-pdm", password=True)
+    state = make_state(tmp_path, socket=socket, apps=fake.client())
+    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
+    return state
 
 
-class FakeAxlLogin:
-    """Checks application users' passwords as CUCM's AXL would."""
-
-    def __init__(self, passwords=None):
-        self.passwords = passwords or {"axladmin": "axl-secret"}
-        self.calls = []
-        self.outcome = None  # force an outcome (e.g. NO_ROLE)
-        self.error = None
-
-    async def check(self, userid, password):
-        self.calls.append(userid)
-        if self.error is not None:
-            raise self.error
-        if self.outcome is not None:
-            return LoginResult(self.outcome)
-        return LoginResult(ACCEPTED, "15.0.1") if self.passwords.get(userid) == password else LoginResult(REFUSED)
-
-
-SUPER = "Standard CCM Super Users"
-ADMIN_APP = [{"userid": "axladmin", "groupname": SUPER}]
-ADMIN_END = [{"userid": "gbernard", "displayname": "Gabriel Bernard", "groupname": SUPER}]
-
-
-def set_admins(state, app=ADMIN_APP, end=ADMIN_END):
-    """The admin list as Cisco PDM would have read it from CUCM a moment ago."""
-    state.admins = admins_from_rows(app, end)
-
-
-def make_admin(state, uds=None, axl=None):
-    slept = []
-
-    async def no_wait(seconds):
-        slept.append(seconds)
-
-    admin = AdminViews(state, uds or FakeUds(), axl or FakeAxlLogin(), sleep=no_wait)
-    admin.slept = slept
-    return admin
+def browser(state, admin, fake):
+    """A browser behind Apache's HTTPS site; login() gives it a session of `fake`."""
+    client = TestClient(create_app(state, run_jobs=False, admin=admin), base_url=SITE,
+                        headers={"X-Cisco-Pdm-Https": "1"}, follow_redirects=False)
+    client.fake = fake
+    return client
 
 
 @pytest.fixture
 def web(tmp_path):
-    state = make_state(tmp_path, socket=True)
-    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
-    set_admins(state)
-    uds = FakeUds()
-    admin = make_admin(state, uds)
-    client = TestClient(
-        create_app(state, run_jobs=False, admin=admin),
-        base_url="https://testserver",
-        headers={"X-Cisco-Pdm-Https": "1"},
-        follow_redirects=False,
-    )
-    yield client, state, uds, admin
+    """(the browser, the state, the stand-in for cisco-apps, the views)"""
+    fake = FakeCiscoApps("cisco-pdm", password=True)
+    state = web_state(tmp_path, fake)
+    admin = AdminViews(state)
+    yield browser(state, admin, fake), state, fake, admin
     state.store.close()
 
 
-def login(client, user="gbernard", password="secret"):
-    return client.post("/ui/login", data={"username": user, "password": password}, headers=ORIGIN)
+def login(client, user="gbernard", name="Gabriel Bernard", **more):
+    """Somebody logs in on the host's login page, and lands on Cisco PDM's home page."""
+    if COOKIE in client.cookies:
+        client.cookies.delete(COOKIE)
+    client.cookies.set(COOKIE, client.fake.log_in(user, name, **more), domain="testserver.local", path="/")
+    return client.get("/ui/about")
+
+
+def session_of(admin):
+    (session,) = admin.apps._sessions.values()
+    return session
 
 
 def csrf_of(admin):
-    (session,) = admin.sessions._sessions.values()
-    return session.csrf
+    return session_of(admin).csrf
 
 
 IDLE_SCRIPT_TAG = re.compile(r'<script src="https://testserver/ui/static/idle\.js\?v=[0-9a-f]{12}" defer></script>')
 
 
 def no_inline_script(text):
-    """The CSP allows one script, the inactivity box's, by its address (tests/test_inactivity.py):
+    """The CSP allows one script, the inactivity box's, by its address in cisco-apps' library:
     a page holds no other script, and nothing inline."""
     return "<script" not in IDLE_SCRIPT_TAG.sub("", text, count=1)
 
 
 def new_form(admin):
     """A single-use form token, as a rendered page would carry."""
-    (session,) = admin.sessions._sessions.values()
-    return session.new_form()
+    return session_of(admin).new_form()
 
 
 def test_plain_http_is_refused(web):
     client, *_ = web
-    assert client.get("/ui/login", headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
+    login(client)
+    for path in ("/ui/", "/ui/about", "/ui/go?to=lines", "/ui/session"):
+        assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403, path
 
 
 def test_https_header_is_trusted_only_from_the_socket_or_a_proxy(tmp_path):
-    state = make_state(tmp_path, socket=False)
-    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
-    app = create_app(state, run_jobs=False, admin=AdminViews(state, FakeUds()))
+    state = web_state(tmp_path, socket=False)
+    app = create_app(state, run_jobs=False, admin=AdminViews(state))
     headers = {"X-Cisco-Pdm-Https": "1"}
-    outsider = TestClient(app, base_url="https://testserver", client=("192.0.2.9", 5000))
-    assert outsider.get("/ui/login", headers=headers).status_code == 403
-    proxy = TestClient(app, base_url="https://testserver", client=("127.0.0.1", 5000))
-    assert proxy.get("/ui/login", headers=headers).status_code == 200
+    outsider = TestClient(app, base_url=SITE, client=("192.0.2.9", 5000), follow_redirects=False)
+    assert outsider.get("/ui/about", headers=headers).status_code == 403
+    proxy = TestClient(app, base_url=SITE, client=("127.0.0.1", 5000), follow_redirects=False)
+    assert proxy.get("/ui/about", headers=headers).headers["location"] == LOGIN
     state.store.close()
 
 
-def test_login_and_session_cookie(web):
-    client, _, uds, _ = web
-    page = client.get("/ui/login")
-    assert page.status_code == 200 and 'name="password"' in page.text
-    assert "frame-ancestors 'none'" in page.headers["content-security-policy"]
-    assert page.headers["cache-control"] == "no-store"
-
-    refused = login(client, password="wrong")
-    assert refused.status_code == 401 and "Wrong username or password" in refused.text
-    assert COOKIE not in refused.cookies
-
-    ok = login(client)
-    assert ok.status_code == 303 and ok.headers["location"] == BASE + "/about"  # CUCM's home page
-    cookie = ok.headers["set-cookie"]
-    assert COOKIE in cookie and "Secure" in cookie and "HttpOnly" in cookie
-    assert "SameSite=strict" in cookie and "Path=/;" in cookie and cookie.startswith("__Host-cisco-pdm=")
-
-    home = client.get("/ui/n/")
-    assert home.status_code == 200
+def test_the_login_is_the_hosts(web):
+    client, state, fake, admin = web
+    assert client.get("/ui/").headers["location"] == f"{BASE}/about"
+    assert client.get("/ui/login").headers["location"] == f"{BASE}/about"  # a bookmark of the login page of version 0.1
+    for path in ("/ui/about", "/ui/n/", "/ui/n/33140000101", "/ui/settings/phones", "/ui/help/"):
+        response = client.get(path)
+        assert response.status_code == 303 and response.headers["location"] == LOGIN, path
+    home = login(client)
+    assert home.status_code == 200 and "<b>Gabriel Bernard</b>" in home.text
+    assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
+    assert home.headers["cache-control"] == "no-store"
+    # No page asks for a password of CUCM, and nothing of the login is Cisco PDM's.
+    assert 'type="password"' not in home.text and client.post("/ui/login", headers=ORIGIN).status_code == 405
+    lines = client.get("/ui/n/")
     for number in ("+33140000101", "+33199009101", "+33140000900", "+33140000102"):
-        assert number in home.text  # an admin sees every line's directory, dlee's too
-    assert uds.calls == 2
+        assert number in lines.text  # an admin sees every line's directory, dlee's too
+    # Logged out in another application of the host: here too, at the next click.
+    fake.logins.clear()
+    assert client.get("/ui/n/").headers["location"] == f"{LOGIN}&expired=1"
 
 
-def test_login_from_another_site_is_refused(web):
-    client, _, uds, _ = web
-    response = client.post(
-        "/ui/login", data={"username": "gbernard", "password": "secret"}, headers={"Origin": "https://evil.example"}
-    )
-    assert response.status_code == 403 and uds.calls == 0
+def test_an_administrator_no_more_loses_access_at_the_next_click(web):
+    client, _, fake, _ = web
+    login(client)
+    fake.not_admin.add("gbernard")
+    assert client.get("/ui/n/").headers["location"] == f"{LOGIN}&ended=1"
 
 
-def test_failed_logins_are_throttled_before_ad_lockout(web):
-    client, _, uds, _ = web
-    for _ in range(sessions_module.USER_FAILURES):
-        assert login(client, password="wrong").status_code == 401
-    blocked = login(client)  # even the right password: CUCM is not asked again
-    assert blocked.status_code == 429
-    assert uds.calls == sessions_module.USER_FAILURES
+def test_while_cisco_apps_does_not_answer_the_pages_say_so_and_the_phones_go_on(web):
+    client, _, fake, _ = web
+    login(client)
+    fake.down = True
+    response = client.get("/ui/n/")
+    assert response.status_code == 503 and "common login of this server does not answer" in response.text
+    health = client.get("/health")
+    assert health.status_code == 200 and health.json()["login (cisco-apps)"] == "does not answer"
+    phone = client.get("/phone/dir?name=SEP000000000001&d=33140000101", headers={"X-Forwarded-For": "10.1.1.1"})
+    assert "Contact 000" in phone.text
+    fake.down = False
+    assert client.get("/ui/n/").status_code == 200
 
 
-def test_the_login_name_is_the_full_cucm_user_id(web):
-    """As on Cisco Unified CM Administration: no domain is added to a name typed without "@", and
-    the login page names none (users of several domains log in alike)."""
-    client, state, uds, _ = web
-    set_admins(state, end=[{"userid": "gbernard@example.net", "groupname": SUPER}])
-    uds.users = {"gbernard@example.net": "secret"}
-    page = client.get("/ui/login").text
-    assert "the same as for Cisco Unified CM Administration.</p>" in page and "username@" not in page
-    assert login(client).status_code == 401 and uds.asked == []
-    assert login(client, user="GBernard@Example.net").status_code == 303
-    assert uds.asked == ["gbernard@example.net"]
+class RefusedAxl:
+    """Cisco PDM's AXL client while CUCM refuses its password."""
+
+    def auth_retry_in(self):
+        return 600.0
 
 
-def test_cucm_unreachable_is_not_counted_as_a_failure(web):
-    client, _, uds, admin = web
-    uds.error = "unreachable"
-    for _ in range(5):
-        assert login(client).status_code == 503
-    assert admin.throttle.wait("gbernard", "testclient") == 0
+def test_the_pages_say_when_cisco_pdm_will_try_cucm_again(web):
+    client, state, *_ = web
+    login(client)
+    state.axl = RefusedAxl()
+    page = html.unescape(client.get("/ui/n/").text)
+    assert "CUCM refuses the password of the account cisco-apps-api" in page and "will try again at" in page
+    assert "Cisco Apps Administration, System > CUCM Settings" in page  # where to save the new one
 
 
-def test_cucm_timeout_counts_as_a_failure(web):
-    """The password reached CUCM, which may still check it against AD."""
-    client, _, uds, _ = web
-    uds.error = "read timeout"
-    for _ in range(sessions_module.USER_FAILURES):
-        assert login(client).status_code == 503
-    assert login(client).status_code == 429
-    assert uds.calls == sessions_module.USER_FAILURES
-
-
-def test_pages_need_a_session(web):
-    client, *_ = web
-    response = client.get("/ui/n/33140000101")
-    assert response.status_code == 303 and response.headers["location"] == BASE + "/login"
+def test_logout_logs_out_of_every_application(web):
+    client, _, fake, admin = web
+    login(client)
+    response = client.post("/ui/logout", data={"csrf": csrf_of(admin)}, headers=ORIGIN)
+    assert response.status_code == 303 and response.headers["location"] == LOGIN and not fake.logins
+    assert "clear-site-data" not in response.headers
 
 
 def test_an_admin_opens_any_lines_directory(web):
@@ -312,6 +254,7 @@ def test_forms_need_csrf_and_same_origin(web):
     for path in ("/ui/n/33140000101/save", f"/ui/src/{source}/save", f"/ui/src/{source}/delete"):
         assert client.post(path, data={"label": "x", "name": "x"}, headers=ORIGIN).status_code == 403
         assert client.post(path, data={"csrf": "nope", "label": "x", "name": "x"}, headers=ORIGIN).status_code == 403
+        assert client.post(path, data={"csrf": csrf, "label": "x", "name": "x"}).status_code == 403  # no Origin
         other = client.post(path, data={"csrf": csrf, "label": "x", "name": "x"}, headers={"Origin": "https://evil.example"})
         assert other.status_code == 403
     assert state.store.labels()["+33140000101"] is None
@@ -343,67 +286,18 @@ def test_too_large_upload_is_refused(web):
         assert response.status_code == 413
 
 
-def test_logout_ends_the_session(web):
-    client, _, _, admin = web
-    login(client)
-    csrf = csrf_of(admin)
-    assert client.post("/ui/logout", data={"csrf": csrf}, headers=ORIGIN).status_code == 303
-    assert client.get("/ui/n/").status_code == 303
-    assert admin.sessions._sessions == {}
-
-
 def test_css_is_served(web):
     client, *_ = web
+    login(client)
     response = client.get("/ui/static/cisco-pdm.css")
     assert response.status_code == 200 and response.headers["content-type"].startswith("text/css")
     # Pages name the stylesheet with its version: a new one is not hidden by the browser's copy.
-    page = client.get("/ui/login").text
+    page = client.get("/ui/about").text
     href = page.split('rel="stylesheet" href="', 1)[1].split('"', 1)[0]
     assert href.startswith(f"{BASE}/static/cisco-pdm.css?v=") and len(href.rsplit("=", 1)[1]) == 12
     assert client.get(href.removeprefix("https://testserver")).content == response.content
     # CUCM's favicon, at the address where Apache serves cisco-apps' copy of CUCM's images.
     assert f'<link rel="icon" href="{BASE}/static/cucm/favicon.ico">' in page
-
-
-def test_sessions_expire():
-    now = [0.0]
-    store = SessionStore(clock=lambda: now[0])
-    session = store.create("gbernard", "G")
-    now[0] += sessions_module.IDLE_SECONDS - 1
-    assert store.get(session.id) is session
-    now[0] += sessions_module.IDLE_SECONDS + 1
-    assert store.get(session.id) is None
-
-
-def test_throttle_counts_like_ad():
-    """Failures add up until QUIET_SECONDS pass without one, as AD's counter does,
-    so slow guessing (one try every 5 minutes) cannot keep adding failures."""
-    now = [0.0]
-    throttle = LoginThrottle(clock=lambda: now[0])
-    tried = 0
-    for _ in range(8):  # one attempt every 5 minutes, from minute 0 to minute 35
-        if throttle.wait("dupont", "10.0.0.1") == 0:
-            throttle.failed("Dupont", "10.0.0.1")
-            tried += 1
-        now[0] += 5 * 60
-    assert tried == sessions_module.USER_FAILURES  # minutes 0, 5 and 10; then blocked until minute 40
-    last = 10 * 60  # the third failure
-    assert throttle.wait("dupont", "10.0.0.9") == pytest.approx(last + sessions_module.QUIET_SECONDS - now[0])
-    now[0] = last + sessions_module.QUIET_SECONDS + 1
-    assert throttle.wait("dupont", "10.0.0.9") == 0
-    throttle.failed("dupont", "10.0.0.9")  # the count started again
-    assert throttle.wait("dupont", "10.0.0.9") == 0
-
-
-def test_address_limit_counts_checks_in_progress():
-    throttle = LoginThrottle(clock=lambda: 0.0)
-    for i in range(sessions_module.IP_FAILURES - 1):
-        throttle.failed(f"user{i}", "10.0.0.1")
-    assert throttle.wait("someone", "10.0.0.1") == 0
-    throttle.start("10.0.0.1")
-    assert throttle.wait("someone", "10.0.0.1") > 0
-    throttle.finish("10.0.0.1")
-    assert throttle.wait("someone", "10.0.0.1") == 0
 
 
 def test_admin_url_must_be_https(tmp_path):
@@ -412,171 +306,6 @@ def test_admin_url_must_be_https(tmp_path):
     with pytest.raises(config.ConfigError, match="https"):
         config.load(path)
     assert config.load(EXAMPLE).web.admin_base_url == "https://svc.example.net/pdm"
-
-
-# ----- the UDS client ---------------------------------------------------------
-
-USER_XML = b"""<?xml version="1.0" encoding="UTF-8"?><user uri="x" version="15.0.1"><id>1</id>
-<userName>{name}</userName><firstName>Gabriel</firstName><lastName>Bernard</lastName></user>"""
-
-
-def uds_with(handler):
-    return UdsClient("cucm.test", transport=httpx.MockTransport(handler))
-
-
-def test_uds_accepts_and_refuses():
-    seen = []
-
-    def handler(request):
-        seen.append((request.url.raw_path, request.headers.get("authorization", ""), request.headers.get("cookie")))
-        if request.headers["authorization"] == basic_auth_header("g@example.net", "pw"):
-            return httpx.Response(
-                200, content=USER_XML.replace(b"{name}", b"g@example.net"), headers={"Set-Cookie": "JSESSIONID=abc"}
-            )
-        return httpx.Response(401)
-
-    uds = uds_with(handler)
-    user = asyncio.run(uds.authenticate("g@example.net", "pw"))
-    assert user == UdsUser("g@example.net", "Gabriel Bernard")
-    assert asyncio.run(uds.authenticate("g@example.net", "bad")) is None
-    assert seen[0][0] == b"/cucm-uds/user/g@example.net"  # "@" as is
-    assert seen[1][2] is None  # the first login's session cookie is never sent again
-    assert asyncio.run(uds.authenticate("", "pw")) is None and len(seen) == 2
-
-
-def test_uds_answer_for_another_user_or_error():
-    other = uds_with(lambda r: httpx.Response(200, content=USER_XML.replace(b"{name}", b"someone.else")))
-    with pytest.raises(UdsError, match="different user"):
-        asyncio.run(other.authenticate("g@example.net", "pw"))
-    broken = uds_with(lambda r: httpx.Response(500))
-    with pytest.raises(UdsError):
-        asyncio.run(broken.authenticate("g@example.net", "pw"))
-
-
-def test_forms_need_an_origin(web):
-    client, _, uds, _ = web
-    no_origin = client.post("/ui/login", data={"username": "gbernard", "password": "secret"})
-    assert no_origin.status_code == 403
-    cross = client.post(
-        "/ui/login",
-        data={"username": "gbernard", "password": "secret"},
-        headers={**ORIGIN, "Sec-Fetch-Site": "cross-site"},
-    )
-    assert cross.status_code == 403 and uds.calls == 0
-    same = client.post(
-        "/ui/login",
-        data={"username": "gbernard", "password": "secret"},
-        headers={**ORIGIN, "Sec-Fetch-Site": "same-origin"},
-    )
-    assert same.status_code == 303
-
-
-def test_user_id_is_sent_in_cucm_spelling(web):
-    client, _, uds, _ = web
-    assert login(client, user="GBernard").status_code == 303
-    assert uds.asked == ["gbernard"]  # the owner's spelling in CUCM
-
-
-def test_missing_role_is_refused_like_a_wrong_password_and_counted(web):
-    """Only "accepted" opens a session; the page does not say why (it would tell who is an admin)."""
-    client, _, uds, admin = web
-    uds.error = "no-access"
-    for _ in range(sessions_module.USER_FAILURES):
-        response = login(client)
-        assert response.status_code == 401 and "Wrong username or password, or account not authorized" in html.unescape(response.text)
-    assert login(client).status_code == 429 and uds.calls == sessions_module.USER_FAILURES
-
-
-def test_user_ids_uds_cannot_take():
-    assert valid_userid("g@example.net")
-    for bad in ("", "a/b", "a:b", "a\\b", "a\nb", "x" * 300):
-        assert not valid_userid(bad)
-
-
-def test_basic_auth_is_latin1_when_possible():
-    import base64
-
-    assert base64.b64decode(basic_auth_header("léa", "été")[6:]) == "léa:été".encode("iso-8859-1")
-    assert base64.b64decode(basic_auth_header("léa", "€uro")[6:]) == "léa:€uro".encode("utf-8")
-
-
-def test_uds_403_means_no_access():
-    uds = uds_with(lambda r: httpx.Response(403))
-    with pytest.raises(UdsNoAccess):
-        asyncio.run(uds.authenticate("g@example.net", "pw"))
-
-
-def test_parallel_logins_from_one_address_are_limited(web):
-    """Many logins at once from one address (user IDs that are not admins): none reaches CUCM,
-    and the address is throttled after IP_FAILURES."""
-    _, state, uds, admin = web
-    uds.delay = 0.05
-    app = create_app(state, run_jobs=False, admin=admin)
-
-    async def burst():
-        transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 5000))
-        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
-            return await asyncio.gather(
-                *(
-                    client.post(
-                        "/ui/login",
-                        data={"username": f"user{i}", "password": "Not-A-Real-Pw1!"},
-                        headers={**ORIGIN, "X-Cisco-Pdm-Https": "1", "X-Forwarded-For": "203.0.113.7"},
-                    )
-                    for i in range(40)
-                )
-            )
-
-    responses = asyncio.run(burst())
-    assert uds.calls == 0 and admin.axl_login.calls == []
-    assert sum(r.status_code == 401 for r in responses) == sessions_module.IP_FAILURES
-    assert sum(r.status_code == 429 for r in responses) == 40 - sessions_module.IP_FAILURES
-
-
-def test_parallel_admin_logins_from_one_address_are_limited(web):
-    """Two admins' checks at most in progress per address."""
-    _, state, uds, admin = web
-    set_admins(state, end=[{"userid": f"user{i}", "groupname": SUPER} for i in range(10)])
-    uds.delay = 0.05
-    app = create_app(state, run_jobs=False, admin=admin)
-
-    async def burst():
-        transport = httpx.ASGITransport(app=app, client=("203.0.113.7", 5000))
-        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
-            return await asyncio.gather(
-                *(
-                    client.post(
-                        "/ui/login",
-                        data={"username": f"user{i}", "password": "Not-A-Real-Pw1!"},
-                        headers={**ORIGIN, "X-Cisco-Pdm-Https": "1", "X-Forwarded-For": "203.0.113.7"},
-                    )
-                    for i in range(10)
-                )
-            )
-
-    responses = asyncio.run(burst())
-    assert uds.calls <= sessions_module.MAX_PENDING_PER_IP
-    assert sum(r.status_code == 429 for r in responses) >= 10 - sessions_module.MAX_PENDING_PER_IP
-
-
-def test_double_click_gets_a_wait_message_not_a_lockout(web):
-    _, state, uds, admin = web
-    uds.delay = 0.1
-    app = create_app(state, run_jobs=False, admin=admin)
-
-    async def twice():
-        transport = httpx.ASGITransport(app=app, client=("10.9.9.9", 5000))
-        async with httpx.AsyncClient(transport=transport, base_url="https://testserver") as client:
-            post = lambda: client.post(  # noqa: E731
-                "/ui/login",
-                data={"username": "gbernard", "password": "secret"},
-                headers={**ORIGIN, "X-Cisco-Pdm-Https": "1", "X-Forwarded-For": "10.9.9.9"},
-            )
-            return await asyncio.gather(post(), post())
-
-    first, second = asyncio.run(twice())
-    assert first.status_code == 303
-    assert second.status_code == 429 and "already in progress" in second.text
 
 
 def test_crafted_form_values_are_refused_not_crashing(web):
@@ -591,24 +320,10 @@ def test_crafted_form_values_are_refused_not_crashing(web):
     assert state.store.source(source) is not None
 
 
-def test_origin_is_normalized():
-    from ciscopdm.web.views import public_origin
-
-    assert public_origin("https://Directories.Example.NET:443/x") == "https://directories.example.net"
-    assert public_origin("https://svc.example.net:8443") == "https://svc.example.net:8443"
-
-
 def test_no_trailing_slash_redirects(web):
     client, *_ = web
-    response = client.get("/ui/login/")
+    response = client.get("/ui/n/33140000101/")
     assert response.status_code == 404  # never a redirect to the backend's own address
-
-
-def test_logout_does_not_clear_the_whole_domain(web):
-    client, _, _, admin = web
-    login(client)
-    response = client.post("/ui/logout", data={"csrf": csrf_of(admin)}, headers=ORIGIN)
-    assert "clear-site-data" not in response.headers
 
 
 def test_a_page_acts_once(web):
@@ -634,45 +349,6 @@ def test_rendered_pages_carry_a_form_token(web):
     assert page.count('name="form"') == 1  # the page's form (no source yet, so no "Supprimer la sélection")
 
 
-def test_ipv6_clients_count_per_64(tmp_path):
-    state = make_state(tmp_path, socket=True)
-    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
-    admin = AdminViews(state, FakeUds())
-
-    class R:
-        client = None
-
-        def __init__(self, ip):
-            from starlette.datastructures import Headers
-
-            self.headers = Headers({"x-forwarded-for": ip})
-
-    assert admin._ip(R("2001:db8:a:b::1")) == admin._ip(R("2001:db8:a:b:ffff::9")) == "2001:db8:a:b::/64"
-    assert admin._ip(R("192.0.2.7")) == "192.0.2.7"
-    state.store.close()
-
-
-def test_a_check_sent_before_the_quiet_period_ends_continues_the_streak():
-    now = [0.0]
-    throttle = LoginThrottle(clock=lambda: now[0])
-    throttle.failed("dupont", "10.0.0.1")
-    throttle.failed("dupont", "10.0.0.1")
-    now[0] = sessions_module.QUIET_SECONDS - 0.1
-    started = throttle.now()  # sent just before the end of the quiet period...
-    now[0] = sessions_module.QUIET_SECONDS + 0.3  # ...answered just after
-    throttle.failed("dupont", "10.0.0.1", started=started)
-    assert throttle.wait("dupont", "10.0.0.2") > 0  # 3 failures in one streak, as AD counted them
-
-
-def test_overall_limit_on_checks_in_progress():
-    throttle = LoginThrottle(clock=lambda: 0.0)
-    for i in range(sessions_module.MAX_PENDING_TOTAL):
-        throttle.start(f"10.0.0.{i}")
-    assert throttle.busy("10.9.9.9")
-    throttle.finish("10.0.0.0")
-    assert not throttle.busy("10.9.9.9")
-
-
 def test_admin_url_checks():
     from ciscopdm.config import ConfigError, _admin_url
 
@@ -684,22 +360,6 @@ def test_admin_url_checks():
 
 
 # ----- Cisco PDM's address, CUCM's images, navigation, Find and List, multi-select ------------------
-
-
-def test_cisco_pdms_address_opens_the_login_page_then_about(web):
-    """web.admin_base_url (/pdm/ -> /ui/) is Cisco PDM's login page, as CUCM's administration's address
-    leads to its home page through its login page; the host's root page, https://<host>/, is cisco-apps'."""
-    client, *_ = web
-    for path in ("/ui/", "/ui"):
-        response = client.get(path)
-        assert response.status_code == 303 and response.headers["location"] == f"{BASE}/login", path
-        assert response.headers["cache-control"] == "no-store"
-        assert "frame-ancestors 'none'" in response.headers["content-security-policy"]
-    assert client.get("/ui/login").status_code == 200
-    login(client)
-    assert client.get("/ui/").headers["location"] == f"{BASE}/login"
-    assert client.get("/ui/login").headers["location"] == f"{BASE}/about"  # logged in: the home page
-    assert client.get("/ui/n").headers["location"] == f"{BASE}/n/"  # the line directories, where they were
 
 
 def test_cisco_pdm_serves_no_cucm_image_apache_does(web):
@@ -716,20 +376,23 @@ def test_cisco_pdm_serves_no_cucm_image_apache_does(web):
     assert not hasattr(admin, "theme")
 
 
-def test_navigation_go_has_fixed_targets(web):
-    client, state, *_ = web
-    ccmadmin = client.get("/ui/go?to=ccmadmin")
-    assert ccmadmin.status_code == 303
-    assert ccmadmin.headers["location"] == f"https://{state.cfg.cucm.publisher}:8443/ccmadmin/"
-    # Browsers check the menu's form redirect against form-action: CUCM's origin, and only it, is allowed.
-    csp = ccmadmin.headers["content-security-policy"]
-    assert f"form-action 'self' https://{state.cfg.cucm.publisher}:8443;" in csp
+def test_navigation_is_the_hosts_menu(web):
+    """The applications of the host, as on its login page, and CUCM's administration."""
+    client, *_ = web
+    page = html.unescape(login(client).text)
+    options = re.findall(r'<option value="([^"]+)"( selected)?>([^<]+)</option>', page[: page.index('<nav class="menubar"')])
+    assert [(key, name) for key, _, name in options] == [(a["key"], a["name"]) for a in APPS]
+    assert [key for key, chosen, _ in options if chosen] == ["cisco-pdm"]
+    assert "Installed Applications" not in page
+
+
+def test_related_links_go_has_fixed_targets(web):
+    client, *_ = web
+    login(client)
     assert client.get("/ui/go?to=lines").headers["location"] == f"{BASE}/n/"  # the line directories' Find and List
-    # "Navigation" > Cisco Phone Directories Manager > Go: the home page, as CUCM's; anything else too.
-    for target in ("home", "about", "selfcare", "https://evil.example", "//evil.example", ""):
+    for target in ("about", "ccmadmin", "admins", "https://evil.example", "//evil.example", ""):
         assert client.get("/ui/go", params={"to": target}).headers["location"] == f"{BASE}/about"
-    assert client.get("/ui/go?to=admins").headers["location"] == f"{BASE}/admins"
-    assert client.get("/ui/go?to=ccmadmin", headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
+    assert client.get("/ui/n").headers["location"] == f"{BASE}/n/"  # the line directories, where they were
 
 
 def test_find_and_list_search(web):
@@ -786,10 +449,8 @@ def test_directory_page_shows_cucm_layout(web):
 
 def test_pages_have_no_inline_style(web):
     """The Content-Security-Policy (style-src 'self') would block inline styles, and allows one
-    script only, the inactivity box's, by its address (tests/test_inactivity.py)."""
+    script only, the inactivity box's, by its address."""
     client, state, *_ = web
-    page = client.get("/ui/login").text
-    assert " style=" not in page and "<script" not in page
     login(client)
     state.store.add_source("+33140000101", "csv", "A", contacts=[])
     for path in ("/ui/n/", "/ui/n/33140000101", "/ui/n/33999999999"):
@@ -818,22 +479,11 @@ def test_save_saves_the_directorys_own_settings(web):
 
 
 def test_times_are_shown_with_their_zone(web):
-    import datetime as dt
-
-    _, _, _, admin = web
-    admin._tz = dt.timezone(dt.timedelta(hours=1), "CET")
+    _, state, _, admin = web
+    state.shared = dataclasses.replace(state.shared, timezone="Europe/Paris")
     assert admin._when("2026-11-19T16:30:05+00:00") == "2026-11-19 17:30 CET"
     assert admin._when("2026-11-19T16:30:05") == "2026-11-19 17:30 CET"  # stored without zone = UTC
     assert admin._when(None) == "" and admin._when("garbage") == "garbage"
-
-
-def test_timezone_setting_is_checked(tmp_path):
-    from ciscopdm.config import ConfigError, load
-
-    path = tmp_path / "c.toml"
-    path.write_text("", encoding="utf-8")
-    with pytest.raises(ConfigError, match="web.timezone"):
-        load(path, {"web.timezone": "Mars/Olympus"})
 
 
 def test_the_grey_toolbar_is_shown_only_with_items(web):
@@ -841,7 +491,7 @@ def test_the_grey_toolbar_is_shown_only_with_items(web):
     client, state, *_ = web
     login(client)
     state.store.add_shared("Fournisseurs")
-    for path in ("/ui/n/", "/ui/admins", "/ui/n/33999999999"):  # Find and List, Administrateurs, 404
+    for path in ("/ui/n/", "/ui/n/33999999999"):  # Find and List, 404
         assert 'class="toolbar"' not in client.get(path).text, path
     for path in ("/ui/n/33140000101", "/ui/s/", f"/ui/s/{state.store.shared_labels()[0][0]}", "/ui/s/new"):
         page = client.get(path).text
@@ -899,6 +549,17 @@ def test_a_source_that_is_gone_says_so_and_its_forms_lead_back_to_its_directory(
     for bad in ("/evil", "s0", "+12", "s1\n", "https://evil.example"):
         assert post("save", new_form(admin), dir=bad).status_code == 404
     assert client.post(f"/ui/src/{source}/save", data={"csrf": "nope", "dir": "+33140000101"}, headers=ORIGIN).status_code == 404
+
+
+def test_a_csv_sources_skipped_lines_note(web):
+    assert skipped_note(0) is None
+    assert skipped_note(1) == "1 line of the file was skipped."
+    assert skipped_note(3) == "3 lines of the file were skipped."
+    client, state, _, admin = web
+    login(client)
+    assert upload(client, admin, data="Dupont;01 23 45 67 89\nMartin;n/a\n".encode()).status_code == 303
+    (source,) = state.store.sources("+33140000101")
+    assert "1 line of the file was skipped." in html.unescape(client.get(f"/ui/src/{source.id}").text)
 
 
 def test_only_a_csv_source_takes_a_file(web):

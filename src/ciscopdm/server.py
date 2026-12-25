@@ -3,11 +3,12 @@
 Background jobs (each keeps the last good data if a refresh fails; if CUCM refuses
 its password, the jobs pause and soap.AuthGuard tries one request again every
 35 minutes, so the account is never locked by Cisco PDM):
+- settings:      what cisco-apps shares with the applications of this host: CUCM's address,
+                 account and certificate, and the time zone. The last ones are kept in the
+                 database: the phones do not need cisco-apps, a restart of Cisco PDM either
 - inventory:     phones, lines, users and the phones' User Locales (their screens'
                  language) from AXL                       (cucm.inventory_refresh_seconds)
 - registrations: phones' IPs from RisPort70              (cucm.registration_refresh_seconds)
-- admins:        who may use the config page, from CUCM's access control groups
-                 (web.admin_refresh_seconds; only when the config page is on)
 - services:      the CUCM IP Phone Services of the additional directories, and the
                  phones subscribed to them                (cucm.inventory_refresh_seconds)
 - sources:       what generated sources are built from (cucm/catalog.py): the
@@ -43,14 +44,14 @@ from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING
 
+from ciscoapps_client import CiscoApps, Settings
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from ciscopdm.config import Config, StalwartConfig
-from ciscopdm.cucm import linejob
-from ciscopdm.cucm.admins import ADMIN_MAX_AGE, STALE, Admin, Admins, Stale, changes, load_admins
+from ciscopdm.cucm import linejob, soap
 from ciscopdm.cucm.axl import AxlClient
 from ciscopdm.cucm.catalog import Catalog, load_catalog
 from ciscopdm.cucm.lineapply import lock_path
@@ -64,6 +65,7 @@ from ciscopdm.phone.index import DirectoryIndex, build_index, merge_sources
 from ciscopdm.phone.texts import screen_language
 from ciscopdm.phone.views import PhoneViews
 from ciscopdm.secrets import SecretRefused
+from ciscopdm.shared import APP, kept_settings, usable
 from ciscopdm.stalwart.client import JmapClient
 from ciscopdm.stalwart.sync import StalwartSync, mark_unconfigured, pause_file
 from ciscopdm.store import LINE_BY_INSTALL, LineJob, Store
@@ -77,8 +79,7 @@ INDEX_CHECK_SECONDS = 5
 RESTART_EXIT = 75  # the exit status of a restart asked for by the config page (systemd restarts it)
 STALWART_CHECK_SECONDS = 5  # the servers set on the config page: read this often
 RETRY_SECONDS = 30
-ADMIN_RELOAD_SECONDS = 10  # at most one on-demand read of the admin list this often
-SERVICES_RELOAD_SECONDS = 10  # and of the phone services (a directory page's “Refresh”)
+SERVICES_RELOAD_SECONDS = 10  # at most one on-demand read of the phone services this often (a page's “Refresh”)
 SOURCES_WAKE_SECONDS = 60  # “Read CUCM Again”: the sources job runs again at most this often on demand
 # A phone refused for an additional directory makes Cisco PDM read CUCM's subscriptions again
 # (it may have been subscribed a moment ago), at most this often, waiting this long at most.
@@ -98,7 +99,6 @@ GATE_EM_EVERY_SECONDS = 5
 EMPTY_KEPT = ("The source no longer gives any entry: the previous entries are kept. Check its definition in "
               "CUCM and in Cisco PDM (to empty it, delete it).")
 CHANGES_LOGGED = 20  # numbers listed in the log when a generated source changes
-MANY_ADMINS = 20  # more than this many admins is worth a warning (wrong group configured?)
 
 
 def _notes_message(notes) -> str | None:
@@ -114,16 +114,19 @@ class State:
         cfg: Config,
         *,
         store: Store,
+        apps: CiscoApps | None = None,
         axl: AxlClient | None = None,
         ris: RisClient | None = None,
         registrations: RegistrationCache | None = None,
         stalwart_client: Callable[[StalwartConfig], JmapClient] | None = None,
-        setup_mode: bool = False,
     ) -> None:
         self.cfg = cfg
         self.store = store
-        self.axl = axl
+        self.apps = apps if apps is not None else CiscoApps(APP)
+        self.shared = kept_settings(store)  # CUCM's address and account, and the time zone (take_settings)
+        self.axl = axl  # None: CUCM is not set up yet in cisco-apps, and only the index job runs
         self.ris = ris
+        self._new_login = asyncio.Event()  # set, and replaced, when cisco-apps gives another password for CUCM
         self.started_at = time.time()  # when this service started (a write settled at start: its Submit Date Time)
         self.registrations = registrations or RegistrationCache(
             ris,
@@ -138,9 +141,6 @@ class State:
         self.registrations_loaded = False
         self.index = DirectoryIndex()
         self.jobs: dict[str, dict[str, object]] = {}
-        self.admins: Admins | None = None
-        self._admins_lock = asyncio.Lock()
-        self._admins_tried_at = -float("inf")  # end of the last read attempt, job or on demand (monotonic)
         self.services: PhoneServices | None = None
         self.catalog: Catalog | None = None
         self._catalog_lock = asyncio.Lock()
@@ -180,11 +180,9 @@ class State:
         self._stalwart_jobs: dict[str, asyncio.Task] = {}
         self._stalwart_names: frozenset[str] | None = None  # the servers the sources were last checked against
         self._stalwart_lock = asyncio.Lock()  # one reload at a time: never older rows over newer ones
-        # Setup mode: CUCM is not set up yet (no address, account or password anywhere): no CUCM job
-        # runs, phones are told the service is not available, the config page opens the setup wizard.
-        self.setup_mode = setup_mode
-        # A restart asked for by the config page (settings changed): serve() then exits with
-        # RESTART_EXIT, and systemd starts the service again with the new settings.
+        # A restart asked for by the config page (its own settings changed), or needed by another CUCM
+        # publisher (take_settings): serve() then exits with RESTART_EXIT, and systemd starts the
+        # service again with the new settings.
         self.restart_requested = False
         self.on_restart: Callable[[], None] | None = None  # set by serve(): stops the HTTP server
         self._group: asyncio.TaskGroup | None = None
@@ -193,6 +191,59 @@ class State:
         # admin page, /health).
         self.line_job: linejob.Job | None = None
         self.line_state: LineJob | None = None
+
+    # ----- cisco-apps' settings -------------------------------------------
+
+    async def take_settings(self, settings: Settings) -> None:
+        """cisco-apps' settings, at the start and each time they change. A new password, AXL version or
+        certificate (Cisco CLM renews it) goes to the two clients between two of their requests: nothing
+        stops. Another publisher is another cluster: nothing read from the one before may be used any
+        more, nor written to it, so Cisco PDM restarts; so it does when CUCM was just set up. Called
+        again after an error: self.shared, what the next call compares with, is the last thing to change."""
+        if not settings.publisher:  # cisco-apps has no CUCM yet: nothing to use, nothing known to forget
+            log.warning("CUCM is not set up yet in cisco-apps")
+            return
+        old, tls = self.shared, settings.tls_context()  # a certificate that cannot be read is never kept
+        before = old.publisher or await asyncio.to_thread(self.store.old_publisher)
+        other = settings.publisher.casefold() != before.casefold()
+        if before and other:
+            await asyncio.to_thread(self._leave_cluster, before)
+        await asyncio.to_thread(self.store.keep_shared_settings, settings.dump())
+        log.info("cisco-apps' settings: CUCM publisher %s, account %s, time zone %s", settings.publisher,
+                 settings.api_user or "not given", settings.timezone or "the server's")
+        if not usable(settings):
+            log.error("cisco-apps gives no account for reading CUCM: is cucm_password = true in this product's file "
+                      "(/etc/cisco-apps.d/%s.toml)?", APP)
+        if other or usable(settings) != (self.axl is not None):
+            self.shared = settings
+            if not self.request_restart("CUCM's publisher or account changed in cisco-apps"):
+                log.error("restart Cisco PDM to read CUCM with cisco-apps' new settings")
+            return
+        login = (settings.api_user, settings.password) != (old.api_user, old.password)
+        connection = (settings.axl_version, settings.ca_pem, settings.renewed_pem)
+        if self.axl is None or self.ris is None or (
+                not login and connection == (old.axl_version, old.ca_pem, old.renewed_pem)):
+            self.shared = settings
+            return
+        guard = soap.AuthGuard() if login else None
+        await self.axl.reconnect(settings.api_user, settings.password, version=settings.axl_version, verify=tls,
+                                 guard=guard)
+        await self.ris.reconnect(settings.api_user, settings.password, verify=tls, guard=guard)
+        self.shared = settings
+        if login:  # the jobs that wait since a refusal try it now
+            self._new_login.set()
+            self._new_login = asyncio.Event()
+
+    def _leave_cluster(self, publisher: str) -> None:
+        """What was set for the cluster of `publisher` and must not go to another one: the RisPort70 nodes (they
+        would get the new cluster's password), and the directory sync job's Start (it would write there)."""
+        if "cucm.risport_nodes" in self.store.setting_info():
+            self.store.set_settings({"cucm.risport_nodes": None}, "cisco-apps")
+            log.warning("another CUCM publisher: the RisPort70 nodes set for %s are forgotten", publisher)
+        if self.store.line_job_runs():
+            self.store.stop_line_job(LINE_BY_INSTALL, linejob.OTHER_CUCM)
+            log.warning("line services: stopped by %s: %s: an admin starts it again on System > Directory Sync Jobs",
+                        LINE_BY_INSTALL, linejob.OTHER_CUCM)
 
     # ----- loaders ------------------------------------------------------
 
@@ -211,84 +262,11 @@ class State:
             await self.registrations.refresh(d.name for d in self.inventory.devices.values())
             self.registrations_loaded = True
 
-    async def load_admins(self) -> None:
-        """Read who may use the config page (one read at a time)."""
-        web = self.cfg.web
-        async with self._admins_lock:
-            try:
-                admins = await load_admins(self.axl, web.admin_groups, web.admin_users)
-            finally:
-                self._admins_tried_at = time.monotonic()
-            self._set_admins(admins)
-
-    def _set_admins(self, admins: Admins) -> None:
-        old = self.admins
-        if old is None:
-            names = ", ".join(f"{a.userid} ({a.kind})" for a in admins) or "nobody"
-            log.info("admins: %d account(s) may use the config page: %s", len(admins), names)
-        else:
-            change = changes(old, admins)
-            if change:
-                log.info("admins: %s", change)
-        for note in admins.notes:
-            if old is None or note not in old.notes:
-                log.warning("admins: %s", note)
-        if len(admins) > MANY_ADMINS and (old is None or len(old) <= MANY_ADMINS):
-            log.warning("admins: %d accounts may use the config page: is web.admin_groups right?", len(admins))
-        self.admins = admins
-
-    def admin(self, userid: str, kind: str | None = None) -> Admin | Stale | None:
-        """The admin with this user ID (and kind), None if the account is not one,
-        or STALE when the list was never read or is older than ADMIN_MAX_AGE."""
-        admins = self.admins
-        if admins is None or time.monotonic() - admins.loaded_at > ADMIN_MAX_AGE:
-            return STALE
-        admin = admins.get(userid)
-        if admin is None or (kind is not None and admin.kind != kind):
-            return None
-        return admin
-
-    def find_admin(self, typed: str) -> Admin | Stale | None:
-        """The admin a login name designates (its full CUCM user ID, see Admins.get), None
-        if it is not one, or STALE when the list was never read or is older than ADMIN_MAX_AGE."""
-        admins = self.admins
-        if admins is None or time.monotonic() - admins.loaded_at > ADMIN_MAX_AGE:
-            return STALE
-        return admins.get(typed)
-
     def cucm_retry_at(self) -> float | None:
         """While CUCM refuses Cisco PDM's own password: when one request will try
         again (time.time() scale). None when CUCM accepts it."""
         retry_in = getattr(self.axl, "auth_retry_in", lambda: None)()
         return None if retry_in is None else time.time() + retry_in
-
-    def admins_age(self) -> float | None:
-        """Seconds since the admin list was read, None if never."""
-        return None if self.admins is None else time.monotonic() - self.admins.loaded_at
-
-    async def reload_admins(self) -> None:
-        """Read the admin list again now, e.g. for a login name that is not in it,
-        so that someone just added in CUCM need not wait for the next read.
-        A read already running (this one's or the job's) is waited for and its
-        result used, even if it failed; a read attempted less than
-        ADMIN_RELOAD_SECONDS ago is not repeated. Errors keep the old list."""
-        if self.axl is None:
-            return
-        web = self.cfg.web
-        arrived = time.monotonic()
-        async with self._admins_lock:  # callers that arrive together wait for one read
-            if self._admins_tried_at >= arrived:  # a read ended while this caller waited
-                return
-            if time.monotonic() - self._admins_tried_at < ADMIN_RELOAD_SECONDS:
-                return
-            try:
-                admins = await load_admins(self.axl, web.admin_groups, web.admin_users)
-            except Exception as exc:
-                log.warning("admins: reading the list again failed: %s", exc)
-                return
-            finally:
-                self._admins_tried_at = time.monotonic()
-            self._set_admins(admins)
 
     async def load_catalog(self, *, lines: bool = False, users: bool = False) -> Catalog:
         """Read what generated sources are built from. The picking lists always; the
@@ -506,7 +484,7 @@ class State:
         Cisco PDM has now were read at most GATE_EM_MAX_AGE_SECONDS ago; "unavailable": they could
         not be read (the last read failed, or CUCM refused the password and Cisco PDM waits before
         trying it again); "retry": the read was not made in time (rate limit, slow). Without a
-        CUCM client (setup mode) the inventory is all there is: "fresh"."""
+        CUCM client (not set up yet) the inventory is all there is: "fresh"."""
         if self.axl is None:
             return "fresh"
         await self.fresh_em_logins(GATE_EM_MAX_AGE_SECONDS, GATE_EM_EVERY_SECONDS)
@@ -639,7 +617,7 @@ class State:
             self.line_job = linejob.Job(
                 axl=self.axl, ris=self.ris, store=self.store, cfg=self.cfg, write_lock=self.cucm_write_lock,
                 load_services=self.load_services, registrations=self.registrations, cucm_paused=self.cucm_paused,
-                setup_mode=self.setup_mode, started=self.started_at)
+                started=self.started_at)
         return self.line_job
 
     def cucm_paused(self) -> bool:
@@ -695,18 +673,15 @@ class State:
 
     def line_start_refusal(self, *, run: bool = False) -> str | None:
         """Why Start Processing (or, with `run`, Activate Selected: one pass now) would be refused
-        now (3.18, 3.19), else None: setup mode; no AXL or RisPort, or no web.phone_base_url; a
+        now (3.18, 3.19), else None: no AXL or RisPort, or no web.phone_base_url; a
         CUCM job paused or stopped (a refused password); a pass still running, one ending after a
         Stop included (asked of the job in this process first: the file lock is then its own); a
         command-line run holding the file lock (or a lock that cannot be told free).
         start_line_job and run_line_job_now ask it."""
         job = self.line_services()
-        texts = ((linejob.RUN_SETUP, linejob.RUN_NO_CUCM, linejob.RUN_NO_BASE_URL, linejob.RUN_PAUSED, linejob.RUN_CLI)
-                 if run else (linejob.START_SETUP, linejob.START_NO_CUCM, linejob.START_NO_BASE_URL,
-                              linejob.START_PAUSED, linejob.START_CLI))
-        setup, no_cucm, no_base_url, paused, cli = texts
-        if self.setup_mode:
-            return setup
+        texts = ((linejob.RUN_NO_CUCM, linejob.RUN_NO_BASE_URL, linejob.RUN_PAUSED, linejob.RUN_CLI) if run else
+                 (linejob.START_NO_CUCM, linejob.START_NO_BASE_URL, linejob.START_PAUSED, linejob.START_CLI))
+        no_cucm, no_base_url, paused, cli = texts
         if self.axl is None or self.ris is None:
             return no_cucm
         if not self.cfg.web.phone_base_url:
@@ -847,40 +822,42 @@ class State:
 
     # ----- background jobs ----------------------------------------------
 
-    def request_restart(self) -> bool:
-        """Restart the service (settings saved on the config page): it stops serving and exits
-        with RESTART_EXIT; systemd starts it again. False when nothing can restart it here."""
+    def request_restart(self, why: str = "settings were changed on the config page") -> bool:
+        """Restart the service: it stops serving and exits with RESTART_EXIT; systemd starts it again.
+        False when nothing can restart it here."""
         if self.on_restart is None:
             return False
         self.restart_requested = True
-        log.warning("restarting: settings were changed on the config page")
+        log.warning("restarting: %s", why)
         self.on_restart()
         return True
 
     async def run(self) -> None:
         """Run the refresh jobs until cancelled. Jobs that need the inventory wait for it.
-        In setup mode, only the index (and nothing that needs CUCM).
+        While CUCM is not set up in cisco-apps, only the index and cisco-apps' settings, which then
+        restart the service (take_settings).
 
         The line services job is checked first (load_line_job: its installation and heartbeat),
         and its loop starts once the inventory was read, as the registrations job does. It runs
         in this TaskGroup, so the service's shutdown (the lifespan cancels this task) cancels it
         before the store is closed: it marks a write in flight then, with one database write.
         Nothing but a cancellation ever comes out of its loop (Job.run)."""
-        if self.setup_mode:
-            await self._every("index", INDEX_CHECK_SECONDS, self.load_index)
-            return
-        await self.load_line_job()
+        if self.axl is not None:
+            await self.load_line_job()
         async with asyncio.TaskGroup() as group:
             self._group = group
+            group.create_task(self.apps.watch(self.take_settings, self.shared if self.shared.ready else None))
             group.create_task(self._every("index", INDEX_CHECK_SECONDS, self.load_index))
+            if self.axl is None:
+                log.warning("CUCM is not set up yet in cisco-apps (Cisco Apps Administration > System > CUCM Settings): "
+                            "nothing is read, and the phones wait")
+                return
             group.create_task(self._every("inventory", self.cfg.cucm.inventory_refresh_seconds, self.load_inventory))
             group.create_task(self._every("services", self.cfg.cucm.inventory_refresh_seconds, self.load_services))
             group.create_task(
                 self._every("sources", self.cfg.cucm.inventory_refresh_seconds, self.refresh_sources,
                             wake=self._sources_wake)
             )
-            if self.axl is not None and self.cfg.web.admin_base_url:
-                group.create_task(self._every("admins", self.cfg.web.admin_refresh_seconds, self.load_admins))
             # The Stalwart servers set on the config page, and one job each (a failure is the
             # job's, retried: the phones work without Stalwart).
             if self.stalwart is not None:
@@ -925,7 +902,8 @@ class State:
                         await asyncio.wait_for(wake.wait(), max(retry_in, 1.0))
                     wake.clear()
                 else:
-                    await asyncio.sleep(max(retry_in, 1.0))
+                    with suppress(TimeoutError):  # or until cisco-apps gives another password
+                        await asyncio.wait_for(self._new_login.wait(), max(retry_in, 1.0))
                 continue
             except Exception as exc:  # keep the last good data and try again
                 log.warning("%s refresh failed: %s", name, exc)
@@ -948,6 +926,7 @@ class State:
                 await client.aclose()
         if self.stalwart is not None:
             await self.stalwart.aclose()
+        await self.apps.aclose()
         await asyncio.to_thread(self.store.close)
 
     def health(self) -> dict[str, object]:
@@ -962,23 +941,23 @@ class State:
         stopped = sorted(name for name, info in cucm_jobs.items() if info.get("stopped"))
         paused = sorted(name for name, info in cucm_jobs.items() if info.get("paused"))
         ready = (
-            not self.setup_mode
-            and not stopped
+            not stopped
             and not paused
             and self.inventory is not None
             and self.registrations_loaded
             and self.index.version >= 0
         )
         loaded_at = getattr(self.registrations, "loaded_at", None)
+        answering = self.apps.answering  # never decides "ready" either: the phones work without cisco-apps
         return {
             "ready": ready,
-            "setup_mode": self.setup_mode,
+            "cucm": "set up" if self.axl is not None else "not set up yet in cisco-apps",
+            "login (cisco-apps)": "not asked yet" if answering is None else "answers" if answering else "does not answer",
             "stopped (password refused, restart needed)": stopped,
             "paused (CUCM refused the password, retried every 35 minutes)": paused,
             "paused (Stalwart refused Cisco PDM's login, retried once an hour)": stalwart,
             "registrations_age": None if loaded_at is None else round(time.monotonic() - loaded_at),
             "phones": len(self.inventory.devices) if self.inventory else 0,
-            "admins": None if self.admins is None else len(self.admins),
             "published_directories": None if self.services is None else len(self.services.by_key),
             "directories": len(self.index.entries),
             "jobs (seconds ago)": jobs,

@@ -224,8 +224,8 @@ _GROUP = {kind: group for group, kinds in _ORDER.items() for kind in kinds}
 assert len(_GROUP) == sum(map(len, _ORDER.values()))  # each kind in one group, once
 
 # The brakes whose reason is a fixed text (3.18).
-PAUSED = ("a CUCM job is paused or stopped (CUCM refused Cisco PDM's password?): fix it on CUCM Settings and "
-          "restart Cisco PDM, then Start")
+PAUSED = ("a CUCM job is paused or stopped (CUCM refused Cisco PDM's password?): save the right one "
+          "in Cisco Apps Administration (System > CUCM Settings), then Start")
 CRASHED_TWICE = "Cisco PDM restarted during a write twice in 24 hours"
 
 
@@ -1120,8 +1120,8 @@ def refusal_reason(exc: BaseException) -> str:
     """The brake's reason for a refusal (HTTP 401 or 403) on one of the pass's reads (3.18)."""
     if isinstance(exc, soap.CucmForbidden):
         return "CUCM refused Cisco PDM (HTTP 403: the API user lacks a role) while the pass read it: fix it, then Start"
-    return ("CUCM refused Cisco PDM's password (HTTP 401) while the pass read it: fix it on CUCM Settings and restart "
-            "Cisco PDM, then Start")
+    return ("CUCM refused Cisco PDM's password (HTTP 401) while the pass read it: save the right one "
+            "in Cisco Apps Administration (System > CUCM Settings), then Start")
 
 
 # ----- What the service keeps of the job (3.18, 3.19) ------------------------------------------------
@@ -1130,18 +1130,19 @@ MACHINE_ID = Path("/etc/machine-id")
 
 # Why the installation check at service start stops a Started job (store.LINE_BY_INSTALL).
 MOVED = "database moved"
+# ... and server.State.take_settings, for another cluster than the last Start's.
+OTHER_CUCM = "another CUCM publisher was set on Cisco Apps Administration"
 
 # Why Start (server.State.start_line_job) refuses (3.18, 3.19): the page shows the text.
-START_SETUP = "Cisco PDM is not set up yet (setup mode): the job was not started"
-START_NO_CUCM = "Cisco PDM has no AXL or RisPort access to CUCM: the job was not started"
+START_NO_CUCM = "CUCM is not set up yet in Cisco Apps Administration: the job was not started"
 START_NO_BASE_URL = "web.phone_base_url is not set: the phones would not reach Cisco PDM. The job was not started"
-START_PAUSED = "CUCM refused Cisco PDM's password: fix it on CUCM Settings and restart Cisco PDM first"
+START_PAUSED = "CUCM refused Cisco PDM's password: save the right one in Cisco Apps Administration (System > CUCM Settings) first"
 START_CLI = "a command-line run is writing: the job was not started"
 # Why Activate Selected (server.State.run_line_job_now: one pass now) refuses: nothing is run.
-RUN_SETUP = "Cisco PDM is not set up yet (setup mode): no pass was run"
-RUN_NO_CUCM = "Cisco PDM has no AXL or RisPort access to CUCM: no pass was run"
+RUN_NO_CUCM = "CUCM is not set up yet in Cisco Apps Administration: no pass was run"
 RUN_NO_BASE_URL = "web.phone_base_url is not set: the phones would not reach Cisco PDM. No pass was run"
-RUN_PAUSED = "CUCM refused Cisco PDM's password: fix it on CUCM Settings and restart Cisco PDM first; no pass was run"
+RUN_PAUSED = ("CUCM refused Cisco PDM's password: save the right one in Cisco Apps Administration (System > CUCM Settings) first; "
+              "no pass was run")
 RUN_CLI = "a command-line run is writing: no pass was run"
 RUN_BRAKED = "the job stopped itself (see why on this page): Start Processing once you know why; no pass was run"
 RUN_REASON = ("the job was stopped by the installation check (see why on this page): Start Processing once you know "
@@ -1320,7 +1321,6 @@ class Job:
         load_services: Callable[[], Awaitable[PhoneServices]] | None = None,
         registrations: Any = None,
         cucm_paused: Callable[[], bool] | None = None,
-        setup_mode: bool = False,
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         sleep: Callable[[float], Awaitable[object]] = asyncio.sleep,
@@ -1333,7 +1333,6 @@ class Job:
         self._load_services = load_services
         self.registrations = registrations  # anything with registered_within(name, seconds)
         self.cucm_paused = cucm_paused or (lambda: False)
-        self.setup_mode = setup_mode
         self.clock, self.wall, self.sleep = clock, wall, sleep
         self.service_started = started if started is not None else wall()  # when Cisco PDM started
         self.wake = wake if wake is not None else asyncio.Event()
@@ -1378,10 +1377,8 @@ class Job:
 
     @property
     def runnable(self) -> bool:
-        """Whether the job runs at all in this process: not in setup mode, and with AXL, RisPort
-        and web.phone_base_url (3.17)."""
-        return (not self.setup_mode and self.axl is not None and self.ris is not None
-                and bool(self.cfg.web.phone_base_url))
+        """Whether the job runs at all in this process: with AXL, RisPort and web.phone_base_url (3.17)."""
+        return self.axl is not None and self.ris is not None and bool(self.cfg.web.phone_base_url)
 
     @property
     def interval(self) -> int:
@@ -1609,7 +1606,7 @@ class Job:
         HEARTBEAT_MAX_SECONDS, the blind writes UNVERIFIED_PER_PASS from the start of their count
         until BLIND_WINDOW_SECONDS after it (blind_count), and a brake not stored yet is tried again
         BRAKE_RETRY_SECONDS at most after the turn before (_next_wait). A job that is not runnable
-        (setup mode, no AXL, RisPort or web.phone_base_url) does nothing. First, the in-flight
+        (no AXL, RisPort or web.phone_base_url) does nothing. First, the in-flight
         record a restart left: counted when a crash left it (note_restart), then settled whatever
         the job's state (_settle_at_start). A cancellation marks the in-flight record, if any, "shutdown during a
         write", then goes on at once: the shutdown is never swallowed.

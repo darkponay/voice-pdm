@@ -10,7 +10,6 @@ from ciscopdm.contacts import Contact
 from ciscopdm import store as store_module
 from ciscopdm.store import MAX_SHARED, MIGRATIONS, SHARED_ALPHABET, Store, StoreError, _statements, is_shared
 from tests.test_cli import make, run
-from tests.test_phone import BASE as PHONE_BASE
 from tests.test_phone import get, state  # noqa: F401 - pytest fixture
 from tests.conftest import K1, K2, K3, KEYS
 from tests.test_subscriptions import publish
@@ -132,7 +131,7 @@ def test_schema_2_upgrade_drops_the_editors_and_gives_s1_a_random_key(tmp_path):
     assert store.add_shared("Autre") == K2
     store.close()
     db = sqlite3.connect(path)
-    assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+    assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert "shared_editor" not in tables and "shared_gone" in tables
     assert db.execute("SELECT COUNT(*) FROM meta WHERE key = 'next_shared'").fetchone()[0] == 0
@@ -225,7 +224,7 @@ def test_shared_pages_need_a_login(web):  # noqa: F811
     key = state.store.add_shared("Fournisseurs")
     for path in ("/ui/s/", "/ui/s/new", f"/ui/s/{key}"):
         response = client.get(path)
-        assert response.status_code == 303 and response.headers["location"] == BASE + "/login"
+        assert response.status_code == 303 and response.headers["location"] == "https://testserver/?app=cisco-pdm"
 
 
 def test_an_admin_creates_fills_renames_and_deletes(web):  # noqa: F811

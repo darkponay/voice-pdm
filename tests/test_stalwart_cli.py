@@ -523,7 +523,7 @@ def check(tmp_path, cfg, monkeypatch, capsys) -> list[str]:
     cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, admin_base_url=""))
     ctx = FakeContext(cfg, tmp_path / "db")
     ctx._axl, ctx._ris = CheckAxl(), Ris()
-    assert run(cli.cmd_check, cfg, ctx) == 0
+    assert run(cli.cmd_check, cfg, ctx, login=False) == 0
     return capsys.readouterr().out.splitlines()
 
 
@@ -615,13 +615,11 @@ def test_serve_gives_the_service_its_stalwart_clients(tmp_path, fake, monkeypatc
         built["state"] = state
         return object()
 
-    monkeypatch.setattr(cli, "cucm_clients", lambda cfg, store=None: (FakeAxl(), FailingRis()))
+    monkeypatch.setattr(cli, "cucm_clients", lambda cfg, settings: (FakeAxl(), FailingRis()))
     monkeypatch.setattr(server_module, "create_app", create_app)
     monkeypatch.setattr(uvicorn, "Server", Server)
     cfg = setup(tmp_path)
     cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, admin_base_url=""))
-    with Db(tmp_path) as store:  # CUCM is set up (its password on the config page): not setup mode
-        store.set_secret("cucm_password", "x")
     assert cli.serve(cfg) == 0 and built["ran"]
     state = built["state"]
 

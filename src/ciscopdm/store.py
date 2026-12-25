@@ -11,7 +11,7 @@ random (new_shared_key): a phone cannot open one by guessing its key. A deleted
 key is kept in shared_gone, so it is never used twice (an old phone page or
 service can never open another directory) and phones are told it is gone (so are
 the keys of the directories migration 13 deleted). Who may change them is not kept
-here: Cisco PDM's admins are read from CUCM (cucm/admins.py).
+here: the login and the administrators are cisco-apps'.
 
 Every write bumps a counter (data_version), so the running service notices
 changes made by the command line or the config page and reloads its index.
@@ -349,6 +349,28 @@ MIGRATIONS = [
     """
     DELETE FROM setting WHERE key = 'web.login_domain';
     """,
+    # 20: the login, the administrators, CUCM's address and account and the time zone are cisco-apps',
+    # shared by the applications of the host. Cisco PDM's own ones go, with its CUCM password. What
+    # cisco-apps last gave (ciscoapps_client.Settings.dump) is kept instead: Cisco PDM starts with it
+    # when cisco-apps does not answer. The RisPort70 nodes go too (the publisher answers for the cluster):
+    # the certificates that let Cisco PDM trust them were in cucm.ca_pem. The publisher is remembered until
+    # cisco-apps gives its own: another cluster stops the directory sync job (server.State.take_settings).
+    # Phones see none of it: data_version stays.
+    """
+    CREATE TABLE shared (
+        id            INTEGER PRIMARY KEY CHECK (id = 1),
+        settings      TEXT,        -- NULL until cisco-apps first answers
+        old_publisher TEXT         -- the publisher of version 0.1, until then
+    );
+    INSERT INTO shared (id, old_publisher)
+        SELECT 1, json_extract(value, '$') FROM setting WHERE key = 'cucm.publisher' AND json_valid(value);
+    DELETE FROM setting WHERE key IN ('cucm.publisher', 'cucm.api_user', 'cucm.axl_version', 'cucm.ca_pem',
+        'cucm.risport_nodes', 'web.timezone', 'web.admin_groups', 'web.admin_users', 'web.admin_refresh_seconds');
+    DELETE FROM secret WHERE name = 'cucm_password';
+    DROP TABLE setup_code;
+    DROP TABLE login_failure;
+    DROP TABLE last_login;
+    """,
 ]
 SORTS = ("name", "number")  # a directory's entries: by name (the default) or by number
 # Sources Cisco PDM computes from CUCM (steps 11-12), as opposed to those an admin fills.
@@ -366,7 +388,6 @@ SHARED_KEY_LENGTH = 12
 SHARED_RE = re.compile(r"(?=[a-z2-9]*[a-z])[a-km-np-z2-9]{12}")
 SHARED_LABEL_MAX = 32  # the phone shows the label as a title (32 characters at most)
 MAX_SHARED = 50  # a sanity limit: each additional directory is also a CUCM IP Phone Service to keep
-SETUP_CODE_SECONDS = 3600  # a setup code (cisco-pdm setup-code) works this long
 
 
 def is_shared(key: str) -> bool:
@@ -1120,41 +1141,6 @@ class Store:
 
     # ----- the configuration set on the config page ---------------------
 
-    def new_setup_code(self, seconds: float = SETUP_CODE_SECONDS) -> str:
-        """A new one-time code for the setup wizard (the previous one stops working). Only its
-        digest is kept. Returns the code, to print once (cisco-pdm setup-code)."""
-        code = "-".join("".join(secrets.choice(SHARED_ALPHABET) for _ in range(4)) for _ in range(4))
-        with self._write(bump=False) as db:
-            db.execute("DELETE FROM setup_code")
-            db.execute("INSERT INTO setup_code (id, digest, expires_at, tries_left) VALUES (1, ?, ?, 0)",
-                       (_code_digest(code), time.time() + seconds))
-        return code
-
-    def check_setup_code(self, typed: str) -> bool:
-        """Is this the setup wizard's code, still valid? A wrong code changes nothing: it
-        must never end the code (anyone could then end an admin's wizard by typing wrong
-        ones). Guessing is limited per client address by the wizard (web/setup.py), and a
-        code has 80 bits. An expired one is deleted. The code stays valid until
-        use_setup_code() (the wizard's end), a new code, or its expiry."""
-        with self._write(bump=False) as db:
-            row = db.execute("SELECT digest, expires_at FROM setup_code WHERE id = 1").fetchone()
-            if row is None:
-                return False
-            if row[1] < time.time():
-                db.execute("DELETE FROM setup_code")
-                return False
-            return secrets.compare_digest(row[0], _code_digest(typed))
-
-    def setup_code_valid(self) -> bool:
-        """Is there a setup code that can still be used (without trying one)?"""
-        rows = self._read("SELECT expires_at FROM setup_code WHERE id = 1")
-        return bool(rows) and rows[0]["expires_at"] >= time.time()
-
-    def use_setup_code(self) -> None:
-        """The wizard is done: its code stops working."""
-        with self._write(bump=False) as db:
-            db.execute("DELETE FROM setup_code")
-
     def settings(self) -> dict[str, Any]:
         """The settings set on the config page: {"section.name": value}."""
         out = {}
@@ -1197,11 +1183,6 @@ class Store:
         """A secret's value (None when it was never set). Never log or show it."""
         rows = self._read("SELECT value FROM secret WHERE name = ?", (name,))
         return rows[0]["value"] if rows else None
-
-    def secret_info(self, name: str) -> tuple[str, str | None] | None:
-        """When and by whom a secret was set, without its value."""
-        rows = self._read("SELECT set_at, set_by FROM secret WHERE name = ?", (name,))
-        return (rows[0]["set_at"], rows[0]["set_by"]) if rows else None
 
     def set_secret(self, name: str, value: str, by: str | None = None) -> None:
         if not value:
@@ -1288,43 +1269,24 @@ class Store:
                 db.execute("DELETE FROM source WHERE id = ?", (source_id,))
             return len(ids)
 
-    # ----- the config page's failed logins (web/sessions.py) -----
+    # ----- cisco-apps' settings -----
 
-    def login_failures(self, since: float) -> list[tuple[str, int, float]]:
-        """The failure streaks of admin accounts whose last failure is after `since`
-        (time.time()): (casefolded user ID, count, last failure). Older ones are deleted."""
-        with self._write(bump=False) as db:
-            db.execute("DELETE FROM login_failure WHERE last_at <= ?", (since,))
-            return [(r[0], r[1], r[2]) for r in db.execute("SELECT userid, count, last_at FROM login_failure")]
+    def shared_settings(self) -> str | None:
+        """What cisco-apps last gave (ciscoapps_client.Settings.dump), None before its first answer."""
+        rows = self._read("SELECT settings FROM shared WHERE id = 1")
+        return rows[0]["settings"] if rows else None
 
-    def record_login_failure(self, userid: str, count: int, last_at: float) -> None:
-        """An admin account's failure streak as it is now (only for failures CUCM saw:
-        a name typed on the login page is never stored, it may be a password)."""
+    def keep_shared_settings(self, text: str) -> None:
         with self._write(bump=False) as db:
-            db.execute(
-                "INSERT INTO login_failure (userid, count, last_at) VALUES (?, ?, ?) "
-                "ON CONFLICT (userid) DO UPDATE SET count = excluded.count, last_at = excluded.last_at",
-                (userid.casefold(), count, last_at),
-            )
+            db.execute("INSERT INTO shared (id, settings) VALUES (1, ?) "
+                       "ON CONFLICT (id) DO UPDATE SET settings = excluded.settings, old_publisher = NULL", (text,))
 
-    def clear_login_failure(self, userid: str) -> None:
-        """A successful login ends the streak."""
-        with self._write(bump=False) as db:
-            db.execute("DELETE FROM login_failure WHERE userid = ?", (userid.casefold(),))
+    def old_publisher(self) -> str:
+        """The CUCM publisher that version 0.1 had, until cisco-apps gives its own (migration 20); else ""."""
+        rows = self._read("SELECT old_publisher FROM shared WHERE id = 1")
+        return (rows[0]["old_publisher"] or "") if rows else ""
 
-    def record_login(self, userid: str, at: str, address: str) -> tuple[str, str] | None:
-        """An admin's successful login on the config page (`at`: ISO, UTC; the client's
-        address). Returns the login before it, (at, address), as the About page shows it;
-        None for the first one."""
-        key = userid.casefold()
-        with self._write(bump=False) as db:
-            row = db.execute("SELECT at, address FROM last_login WHERE userid = ?", (key,)).fetchone()
-            db.execute(
-                "INSERT INTO last_login (userid, at, address) VALUES (?, ?, ?) "
-                "ON CONFLICT (userid) DO UPDATE SET at = excluded.at, address = excluded.address",
-                (key, at, address),
-            )
-            return None if row is None else (row[0], row[1])
+    # ----- generated sources -----
 
     def generated_sources(self) -> list[SourceRow]:
         """The sources computed from CUCM, in their directories' order."""
@@ -1888,14 +1850,6 @@ def _message(stored: str | None) -> str | None:
     is. The JSON that jobs stored before schema 14 was rewritten into sentences by migration
     14 (_migrate_message_sentences): nothing is decoded on reading."""
     return stored
-
-
-def _code_digest(code: str) -> str:
-    """A setup code as typed: case, spaces and dashes do not matter."""
-    import hashlib
-
-    normal = "".join(c for c in code.lower() if c.isalnum())
-    return hashlib.sha256(normal.encode()).hexdigest()
 
 
 _NO_IN_FLIGHT = ", ".join(  # the SET clause that clears the job's in-flight record

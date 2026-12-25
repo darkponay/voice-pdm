@@ -1,6 +1,4 @@
-{#- One setting's form field (web/fields.py), for the settings pages and the setup wizard: `f` the
-    Field, `text` its value as the form shows it (as_text). Never a password: those have fields of
-    their own, without a value. -#}
+{#- One setting's form field (web/fields.py), for the settings pages: `f` the Field, `text` its value as the form shows it (as_text). -#}
 {% macro input(f, text, form_id="pageform", autofocus=false) -%}
 {%- if f.kind == "choice" or f.kind == "bool" -%}
 <select id="{{ f.name }}" name="{{ f.name }}" form="{{ form_id }}"{% if autofocus %} autofocus{% endif %}>
@@ -8,10 +6,7 @@
   <option value="{{ value }}"{% if value == text %} selected{% endif %}>{{ name }}</option>
   {%- endfor %}
 </select>
-{%- elif f.kind == "pem" -%}
-<textarea id="{{ f.name }}" name="{{ f.name }}" rows="8" cols="66" spellcheck="false" autocapitalize="none"
-          class="pem" form="{{ form_id }}">{{ text }}</textarea>
-{%- elif f.kind == "lines" or f.kind == "words" -%}
+{%- elif f.kind == "words" -%}
 <textarea id="{{ f.name }}" name="{{ f.name }}" rows="3" cols="{{ f.size }}" spellcheck="false" autocapitalize="none"
           form="{{ form_id }}"{% if autofocus %} autofocus{% endif %}>{{ text }}</textarea>
 {%- else -%}
@@ -35,10 +30,7 @@
 {% macro shown(f, text) -%}
 {%- if f.kind == "choice" or f.kind == "bool" -%}
 {%- for value, name in f.choices %}{% if value == text %}{{ name }}{% endif %}{% endfor -%}
-{%- elif f.kind == "pem" -%}
-{%- set count = text.count("-----BEGIN CERTIFICATE-----") -%}
-{{ "no certificate" if not count else plural("{n} certificate", "{n} certificates", count).format(n=count) }}
-{%- elif f.kind == "lines" or f.kind == "words" -%}
+{%- elif f.kind == "words" -%}
 {{ text.split("\n")|join(", ") if text else "(empty)" }}
 {%- else -%}
 {{ text if text else "(empty)" }}

@@ -6,8 +6,9 @@ it. Every other setting (PAGE_SETTINGS) is set on the config page only: it is ke
 database (store.settings), else it has its default. parse() takes those as `overrides` and
 validates everything the same way, and Config.origins says where each value comes from
 ("database" or "default"). A page setting still in the file (older versions read it there)
-is ignored and reported (Config.notes), as are general.secrets_dir, cucm.ca_file and
-web.login_domain (settings older versions had).
+is ignored and reported (Config.notes), as are the settings older versions had (OLD_SETTINGS).
+The login, the administrators, CUCM's address and account, and the time zone are cisco-apps', the
+same for every application of the host: the running service gets them from it (server.State.shared).
 Passwords and keys are never in the file (the config page keeps them in the database).
 Unknown or misspelled settings are errors, so a typo never falls back to a default silently.
 """
@@ -22,11 +23,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import phonenumbers
 
-from ciscopdm.cucm.admins import ADMIN_MAX_AGE, MAX_REFRESH_SECONDS, name_problem
 from ciscopdm.net import IPAddress, parse_ip
 from ciscopdm.phone.language import LANGUAGES  # the phones' screen languages (phones.language)
 
@@ -36,6 +35,7 @@ OWNERSHIP_MODES = ("owner", "controlled", "both")
 MRA_POLICIES = ("reject", "trust")
 DIAL_FORMATS = ("e164", "prefix")
 SECTIONS = ("general", "cucm", "phones", "web", "database")
+SHARED = "set on Cisco Apps Administration, for every application of this server"
 _SERVER_NAME_RE = re.compile(r"[a-z0-9][a-z0-9-]{0,31}")
 # Sections of older versions: accepted, ignored, and reported (Config.notes).
 OBSOLETE_SECTIONS = {
@@ -47,7 +47,6 @@ OBSOLETE_SECTIONS = {
 STALWART_REFRESH_DEFAULT = 600
 STALWART_REFRESH_MIN = 60
 STALWART_REFRESH_MAX = 86_400
-DEFAULT_ADMIN_GROUPS = ("Standard CCM Super Users",)
 # The line services job's writes of one phone in 24 hours (phones.line_writes_per_day): two
 # writes of a phone are at least 60 minutes apart, so no more fit in a day.
 MAX_LINE_WRITES_PER_DAY = 24
@@ -64,41 +63,38 @@ DEVICE_NAME_RE = re.compile(r"[A-Za-z0-9._-]{1,50}")
 # others (BOOTSTRAP) stay in the file: Cisco PDM needs them before its database and pages exist.
 PAGE_SETTINGS = (
     "general.default_region",
-    "cucm.publisher", "cucm.api_user", "cucm.axl_version", "cucm.risport_nodes", "cucm.ca_pem",
-    "cucm.device_ownership", "cucm.inventory_refresh_seconds", "cucm.registration_refresh_seconds",
-    "cucm.registration_max_age_seconds",
+    "cucm.risport_nodes", "cucm.device_ownership", "cucm.inventory_refresh_seconds",
+    "cucm.registration_refresh_seconds", "cucm.registration_max_age_seconds",
     "phones.expressway_ips", "phones.mra_policy", "phones.dial_format", "phones.outside_prefix",
     "phones.language", "phones.device_prefixes", "phones.line_sync_minutes", "phones.line_writes_per_day",
     "phones.line_services_excluded", "phones.check_subscriptions",
-    "web.phone_base_url", "web.timezone", "web.admin_groups", "web.admin_users",
-    "web.admin_refresh_seconds",
+    "web.phone_base_url",
 )
 BOOTSTRAP = (
     "database.path", "web.listen_socket", "web.listen_host", "web.listen_port", "web.trusted_proxies",
     "web.admin_base_url",
 )
 # The config page's menu entries that set the settings (PAGE_SETTINGS).
-CUCM_MENU = "System > CUCM Settings"
+CUCM_MENU = "System > CUCM Refresh Settings"
 PHONES_MENU = "System > Phone Settings"
-ACCESS_MENU = "System > Configuration Site Access"
-SETTING_MENUS = (CUCM_MENU, PHONES_MENU, ACCESS_MENU)
+SETTING_MENUS = (CUCM_MENU, PHONES_MENU)
 # Settings older versions read from the file that no page setting takes as they are: accepted,
 # ignored, and reported (Config.notes; {value}: what the file sets). No secrets folder and no CA
-# file are ever read, and no domain is added to a login name.
+# file are ever read.
 OLD_SETTINGS = {
-    "general.secrets_dir": "config.toml still sets general.secrets_dir: ignored, no secret file is read any more "
-    f"(CUCM's password is set on the config page, {CUCM_MENU}, and kept in the database). Remove it from "
-    "config.toml, and delete that folder ({value}).",
-    "cucm.ca_file": "config.toml still sets cucm.ca_file: ignored, CUCM's certificate is set on the config page only "
-    f"(paste its content, PEM, into “CUCM Certificate” on {CUCM_MENU}; empty: the system's authorities). "
-    "Until it is pasted, CUCM connections and config-page logins fail unless a system authority signed CUCM's "
-    "certificate; to log in, paste it in the setup wizard (a code from \"cisco-pdm setup-code\", step “CUCM”). "
-    "Remove it from config.toml.",
-    "web.login_domain": "config.toml still sets web.login_domain: ignored, Cisco PDM no longer adds a domain to the "
-    "user ID typed on the login page: administrators type their full CUCM user ID, as on Cisco Unified CM "
-    "Administration. Remove it from config.toml.",
+    "general.secrets_dir": "config.toml still sets general.secrets_dir: ignored, no secret file is read any more. Remove "
+    "it from config.toml, and delete that folder ({value}).",
+    "cucm.ca_file": f"config.toml still sets cucm.ca_file: ignored, CUCM's certificate is {SHARED}. Remove it from "
+    "config.toml.",
+    "cucm.ca_pem": f"config.toml still sets cucm.ca_pem: ignored, CUCM's certificate is {SHARED}. Remove it from "
+    "config.toml.",
+    "web.login_domain": "config.toml still sets web.login_domain: ignored, administrators type their full CUCM user ID, as "
+    "on Cisco Unified CM Administration. Remove it from config.toml.",
+} | {
+    key: f"config.toml still sets {key} = {{value}}: ignored, it is {SHARED}. Remove it from config.toml."
+    for key in ("cucm.publisher", "cucm.api_user", "cucm.axl_version", "web.timezone", "web.admin_groups",
+                "web.admin_users", "web.admin_refresh_seconds")
 }
-MAX_PEM = 64 * 1024  # a pasted CA certificate (or chain)
 
 _MISSING = object()
 
@@ -114,16 +110,13 @@ class GeneralConfig:
 
 @dataclass(frozen=True)
 class CucmConfig:
-    publisher: str
-    api_user: str
-    axl_version: str
-    risport_nodes: tuple[str, ...]
+    """How Cisco PDM reads CUCM. Its address, account and certificate are cisco-apps' (server.State.shared)."""
+
+    risport_nodes: tuple[str, ...]  # () = the publisher
     device_ownership: str
     inventory_refresh_seconds: int
     registration_refresh_seconds: int
     registration_max_age_seconds: int
-    ca_pem: str = ""  # the CA certificate(s) set on the config page (PEM); empty: the system's authorities
-    risport_nodes_set: tuple[str, ...] = ()  # risport_nodes as configured (() = the publisher)
 
 
 @dataclass(frozen=True)
@@ -156,14 +149,6 @@ class WebConfig:
     trusted_proxies: frozenset[IPAddress]  # only these may tell us the client's IP (X-Forwarded-For)
     # The users' config page, e.g. https://svc.example.net/pdm (empty = no config page).
     admin_base_url: str = ""
-    # Time zone of the times shown on the config page (IANA name); empty = the server's.
-    timezone: str = ""
-    # Who may use the config page: members of these CUCM access control groups,
-    # plus the CUCM accounts listed in admin_users. Read from CUCM every
-    # admin_refresh_seconds with Cisco PDM's own AXL account.
-    admin_groups: tuple[str, ...] = DEFAULT_ADMIN_GROUPS
-    admin_users: tuple[str, ...] = ()
-    admin_refresh_seconds: int = 60
 
 
 @dataclass(frozen=True)
@@ -199,12 +184,6 @@ class Config:
     notes: tuple[str, ...] = ()  # worth telling an administrator (an obsolete section, a setting ignored...)
     # Where each PAGE_SETTINGS value comes from: "database" (the config page) or "default".
     origins: Mapping[str, str] = field(default_factory=dict)
-
-    @property
-    def cucm_set(self) -> bool:
-        """CUCM's address and Cisco PDM's account there are set (its password is checked
-        apart: it is a secret). Without them the service starts in setup mode."""
-        return bool(self.cucm.publisher and self.cucm.api_user)
 
 
 class _Section:
@@ -324,7 +303,7 @@ def _admin_url(url: str) -> None:
     a valid port, no user name, query or fragment."""
     message = (
         "web.admin_base_url must be an https:// address such as https://host.example.net/pdm "
-        "(users type their password on that page)"
+        "(the login's cookie is never sent over plain HTTP)"
     )
     if not re.match(r"^https://[^/?#\s@]+(/[^?#\s]*)?$", url):
         raise ConfigError(message)
@@ -338,6 +317,13 @@ def _admin_url(url: str) -> None:
         raise ConfigError(f"{message}; write an international host name in its xn-- (punycode) form")
     if parse_ip(host) is None and not _HOSTNAME_RE.match(host):
         raise ConfigError(message)
+
+
+def _phone_url(admin_base_url: str) -> str:
+    """http://<the config page's host>/pdm: phones reach Cisco PDM by plain HTTP."""
+    host = urlsplit(admin_base_url).hostname or ""
+    host = f"[{host}]" if ":" in host else host
+    return f"http://{host}/pdm" if host else ""
 
 
 def _web(web: _Section) -> WebConfig:
@@ -362,51 +348,14 @@ def _web(web: _Section) -> WebConfig:
     admin_url = web.str("admin_base_url", "").rstrip("/")
     if admin_url:
         _admin_url(admin_url)
-    timezone = web.str("timezone", "")
-    if timezone:
-        try:
-            ZoneInfo(timezone)
-        except (ZoneInfoNotFoundError, ValueError):
-            raise ConfigError(
-                f"web.timezone: unknown time zone {timezone!r} (an IANA name such as Europe/Paris; "
-                "the system's time zone data must be installed)"
-            ) from None
-    groups = _names(web.str_list("admin_groups", list(DEFAULT_ADMIN_GROUPS)), "web.admin_groups")
-    users = _names(web.str_list("admin_users", []), "web.admin_users")
-    if admin_url and not groups and not users:
-        raise ConfigError(
-            "web.admin_groups and web.admin_users are both empty: nobody could log in to the config page"
-        )
-    admin_refresh = web.int("admin_refresh_seconds", 60, minimum=30)
-    if admin_refresh > MAX_REFRESH_SECONDS:
-        raise ConfigError(
-            f"web.admin_refresh_seconds must be at most {MAX_REFRESH_SECONDS}: without a read of the admin list "
-            f"for {ADMIN_MAX_AGE // 60} minutes, nobody is let in to the config page"
-        )
     return WebConfig(
         listen_host=host,
         listen_port=port,
         listen_socket=socket_path,
-        phone_base_url=base_url,
+        phone_base_url=base_url or _phone_url(admin_url),
         trusted_proxies=frozenset(proxies),
         admin_base_url=admin_url,
-        timezone=timezone,
-        admin_groups=groups,
-        admin_users=users,
-        admin_refresh_seconds=admin_refresh,
     )
-
-
-def _names(values: tuple[str, ...], setting: str) -> tuple[str, ...]:
-    """CUCM group names or user IDs, without duplicates (compared ignoring case)."""
-    out: list[str] = []
-    for value in values:
-        problem = name_problem(value)
-        if problem is not None:
-            raise ConfigError(f"{setting}: {value!r}: {problem}")
-        if value.casefold() not in {v.casefold() for v in out}:
-            out.append(value)
-    return tuple(out)
 
 
 class StalwartProblem(ConfigError):
@@ -464,12 +413,8 @@ def stalwart_config(
 
 
 def setting_menu(key: str) -> str:
-    """The config page's menu entry that sets a PAGE_SETTINGS key ("cucm.publisher")."""
-    if key.startswith("cucm."):
-        return CUCM_MENU
-    if key.startswith("phones.") or key in ("general.default_region", "web.phone_base_url"):
-        return PHONES_MENU
-    return ACCESS_MENU
+    """The config page's menu entry that sets a PAGE_SETTINGS key ("cucm.risport_nodes")."""
+    return CUCM_MENU if key.startswith("cucm.") else PHONES_MENU
 
 
 def default_path() -> Path:
@@ -550,15 +495,6 @@ def parse(data: dict[str, Any], path: Path, overrides: Mapping[str, Any] | None 
         hint = " (the United Kingdom is GB)" if region == "UK" else ""
         raise ConfigError(f"general.default_region: unknown region {region!r}{hint}")
 
-    # Not set yet on a new install (setup mode: the config page's setup wizard sets them).
-    publisher = cucm.str("publisher", "")
-    if publisher:
-        publisher = _host(publisher, "cucm.publisher")
-    risport_nodes = tuple(_host(n, "cucm.risport_nodes") for n in cucm.str_list("risport_nodes", []))
-    ca_pem = cucm.str("ca_pem", "")
-    if ca_pem and (len(ca_pem) > MAX_PEM or "-----BEGIN CERTIFICATE-----" not in ca_pem):
-        raise ConfigError("cucm.ca_pem must be one or more PEM certificates (-----BEGIN CERTIFICATE-----)")
-
     expressway = []
     for value in phones.str_list("expressway_ips", []):
         ip = parse_ip(value)
@@ -577,12 +513,7 @@ def parse(data: dict[str, Any], path: Path, overrides: Mapping[str, Any] | None 
         path=path,
         general=GeneralConfig(default_region=region),
         cucm=CucmConfig(
-            publisher=publisher,
-            api_user=cucm.str("api_user", ""),
-            axl_version=cucm.str("axl_version", "15.0"),
-            risport_nodes=risport_nodes or ((publisher,) if publisher else ()),
-            ca_pem=ca_pem,
-            risport_nodes_set=risport_nodes,
+            risport_nodes=tuple(_host(n, "cucm.risport_nodes") for n in cucm.str_list("risport_nodes", [])),
             device_ownership=cucm.choice("device_ownership", OWNERSHIP_MODES, "both"),
             inventory_refresh_seconds=cucm.int("inventory_refresh_seconds", 600, minimum=60),
             registration_refresh_seconds=refresh,

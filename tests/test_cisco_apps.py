@@ -1,6 +1,6 @@
 """Cisco PDM on a host set up by cisco-apps (cisco-apps' README.md, "For applications"): what
 deploy/install.sh relies on and does (its steps run by bash, from the script itself), Cisco PDM's two
-Apache snippets in the folders of cisco-apps' sites, its product file for the host's root page, and
+Apache snippets in the folders of cisco-apps' sites, its product file (the shared login), and
 CUCM's images, which cisco-apps provides and Apache serves (web/theme.py: the ones the pages use).
 
 The installer's steps run in bash (Git Bash on Windows): the script is sourced without its last line
@@ -21,7 +21,7 @@ from urllib.parse import urljoin, urlsplit
 import pytest
 
 from ciscopdm.web import theme
-from tests.test_setup_cli import placed
+from tests.test_deploy import placed
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL = ROOT / "deploy" / "install.sh"
@@ -43,14 +43,14 @@ CISCO_APPS_IMAGES = {
         "directory_number.gif", "favicon.ico", "ciscologo.gif",
     }),
 }
-# Level 2 (Cisco PRC's preset) and level 3 (the Debian packages git, ca-certificates, curl, sudo) add none.
-CISCO_APPS_IMAGES[2] = CISCO_APPS_IMAGES[3] = CISCO_APPS_IMAGES[1]
+# Levels 2 to 7 (presets, Debian packages, the shared login, the library's pages) add none.
+CISCO_APPS_IMAGES.update({level: CISCO_APPS_IMAGES[1] for level in range(2, 8)})
 
 # A fake cisco-apps-update: its level (FAKE_LEVEL), its sites' name (FAKE_SITE) and its host (FAKE_HOST).
 FAKE_CISCO_APPS = """#!/usr/bin/env bash
-level=${FAKE_LEVEL:-3}
+level=${FAKE_LEVEL:-7}
 case "${1:-}" in
-    --version) echo "cisco-apps 0.3.0 (level $level)" ;;
+    --version) echo "cisco-apps 1.1.0 (level $level)" ;;
     --require) [ "$2" -le "$level" ] ;;
     --site) echo "${FAKE_SITE-svc}" ;;
     --host) echo "${FAKE_HOST-svc.example.net}" ;;
@@ -61,7 +61,9 @@ esac
 # Where the sourced script's paths go, in the test folder (relative: bash runs there).
 PATHS = {"CISCO_APPS": "fake/cisco-apps-update", "CONFIG": "etc/cisco-pdm/config.toml", "ETC": "etc/cisco-pdm",
          "APACHE": "etc/apache2", "APPS": "etc/cisco-apps.d", "PRODUCT": "etc/cisco-apps.d/cisco-pdm.toml",
-         "PREFIX": "opt/cisco-pdm", "SRC": "opt/cisco-pdm/src", "VENV": "opt/cisco-pdm/venv"}
+         "PREFIX": "opt/cisco-pdm", "SRC": "opt/cisco-pdm/src", "VENV": "opt/cisco-pdm/venv",
+         "CISCO_APPS_CLIENT": "opt/cisco-apps/src/client", "CHECK_PAUSE": "0",
+         "STATE": "var/lib/cisco-pdm"}
 
 
 def script_lines() -> list[str]:
@@ -113,12 +115,13 @@ def body_of(name: str) -> str:
 
 def test_the_installer_requires_cisco_apps_and_its_level():
     lines = script_lines()
-    assert "CISCO_APPS=/usr/local/sbin/cisco-apps-update" in lines and "CISCO_APPS_LEVEL=3" in lines
+    assert "CISCO_APPS=/usr/local/sbin/cisco-apps-update" in lines and "CISCO_APPS_LEVEL=7" in lines
     assert "APPS=/etc/cisco-apps.d" in lines
     assert any(line.startswith("PRODUCT=$APPS/cisco-pdm.toml ") for line in lines)
-    steps = [line.strip() for line in body_of("main").split("\n")[1:] if re.fullmatch(r" {4}[a-z_]+", line)]
-    assert steps == ["check_system", "cisco_apps", "find_code", "find_host", "system_user", "copy_code",
-                     "python_env", "state_dir", "bootstrap_file", "service", "apache", "root_page", "setup_code"]
+    steps = [line.split()[0] for line in body_of("main").split("\n")[1:] if re.fullmatch(r" {4}[a-z_]+(?: +#.*)?", line)]
+    assert steps == ["check_system", "cisco_apps", "cucm_set_up", "find_code", "find_host", "system_user", "copy_code",
+                     "python_env", "state_dir", "bootstrap_file", "shared_login", "service", "apache", "check_login"]
+    # The login before the service: it then has CUCM's settings as it starts, and the phones wait less.
 
 
 @needs_bash
@@ -126,30 +129,29 @@ def test_without_cisco_apps_the_installer_stops_before_any_change(tmp_path):
     result = installer(tmp_path, "cisco_apps; echo SITE=$SITE", cisco_apps=False)
     assert result.returncode == 1 and "SITE=" not in result.stdout
     assert result.stderr.strip().endswith(
-        'error: install or upgrade cisco-apps to level 3 first (its README.md, "Install on Debian 13" or '
+        'error: install or upgrade cisco-apps to level 7 first (its README.md, "Install on Debian 13" or '
         '"Upgrade"): fake/cisco-apps-update is not there')
     # A dry run says so and goes on: the sites are then taken as the host's first label (find_host).
     result = installer(tmp_path, "cisco_apps; echo SITE=$SITE.", cisco_apps=False, DRY_RUN="1")
     assert result.returncode == 0, result.stderr
     text = said(result)
-    assert "WARNING: install or upgrade cisco-apps to level 3 first (its README.md, " in text
+    assert "WARNING: install or upgrade cisco-apps to level 7 first (its README.md, " in text
     assert "): fake/cisco-apps-update is not there" in text
     assert "without --dry-run: it stops here" in text and "SITE=." in text
 
 
 @needs_bash
 def test_an_older_cisco_apps_must_be_upgraded_first(tmp_path):
-    # Level 2 (cisco-apps 0.2.x) lacks the system packages of level 3: git, which the installer clones with.
-    for level in ("1", "2"):
+    for level in ("3", "5", "6"):  # level 6 has the shared login, not the library's pages
         result = installer(tmp_path, "cisco_apps; echo SITE=$SITE", env={"FAKE_LEVEL": level})
         assert result.returncode == 1 and "SITE=" not in result.stdout
         assert result.stderr.strip().endswith(
-            'error: install or upgrade cisco-apps to level 3 first (its README.md, "Install on Debian 13" or '
-            f'"Upgrade"): Cisco PDM needs its level 3 or later (cisco-apps 0.3.0 (level {level}))')
-    result = installer(tmp_path, "cisco_apps; echo SITE=$SITE.", env={"FAKE_LEVEL": "2"}, DRY_RUN="1")
+            'error: install or upgrade cisco-apps to level 7 first (its README.md, "Install on Debian 13" or '
+            f'"Upgrade"): Cisco PDM needs its level 7 or later (cisco-apps 1.1.0 (level {level}))')
+    result = installer(tmp_path, "cisco_apps; echo SITE=$SITE.", env={"FAKE_LEVEL": "6"}, DRY_RUN="1")
     assert result.returncode == 0, result.stderr
-    assert "WARNING: install or upgrade cisco-apps to level 3 first" in result.stderr
-    assert "Cisco PDM needs its level 3 or later" in result.stderr
+    assert "WARNING: install or upgrade cisco-apps to level 7 first" in result.stderr
+    assert "Cisco PDM needs its level 7 or later" in result.stderr
     assert "without --dry-run: it stops here" in said(result) and "SITE=svc." in result.stdout
 
 
@@ -159,7 +161,7 @@ def test_the_sites_name_and_the_host_come_from_cisco_apps(tmp_path):
                        env={"FAKE_SITE": "voice", "FAKE_HOST": "Voice.Example.Org"})
     assert result.returncode == 0, result.stderr
     assert "SITE=voice APPS_HOST=voice.example.org." in result.stdout
-    assert "cisco-apps 0.3.0 (level 3): installed" in said(result)
+    assert "cisco-apps 1.1.0 (level 7): installed" in said(result)
     assert "its sites: voice (port 80) and voice-ssl (port 443), for voice.example.org" in said(result)
     for bad in ("", "Bad Site", "svc/../x", "-svc"):
         result = installer(tmp_path, "cisco_apps; echo SITE=$SITE", env={"FAKE_SITE": bad})
@@ -168,6 +170,29 @@ def test_the_sites_name_and_the_host_come_from_cisco_apps(tmp_path):
 
 
 # ----- the host's name: checked before anything is changed (lower case, the bootstrap file's) ------------
+
+
+@needs_bash
+def test_an_upgrade_stops_before_any_change_while_cucm_is_not_set_up_in_cisco_apps(tmp_path):
+    """Version 0.1's own CUCM settings are deleted as the database is opened: the phones would lose their directories."""
+    not_yet = 'runuser() { echo "CUCM is not set up yet (cucm.publisher missing)"; return 1; }\n'
+    asked = 'runuser() { echo "$*" > "$ASKED"; echo "CUCM is set up."; }\nASKED=$PWD/asked\n'
+    first = installer(tmp_path, not_yet + "cucm_set_up; echo DONE")  # no database yet: a first install
+    assert first.returncode == 0 and first.stdout == "DONE\n" and first.stderr == ""
+    (tmp_path / PATHS["STATE"]).mkdir(parents=True)
+    (tmp_path / PATHS["STATE"] / "cisco-pdm.db").touch()
+    stopped = installer(tmp_path, not_yet + "cucm_set_up; echo DONE")
+    assert stopped.returncode == 1 and "DONE" not in stopped.stdout and "cucm.publisher missing" in said(stopped)
+    assert "error: CUCM must work in cisco-apps first" in stopped.stderr
+    dry = installer(tmp_path, not_yet + "cucm_set_up; echo DONE", DRY_RUN="1")
+    assert dry.returncode == 0 and "WARNING: CUCM must work in cisco-apps first" in dry.stderr
+    assert "without --dry-run: it stops here" in said(dry) and "DONE" in dry.stdout
+    ready = installer(tmp_path, asked + "cucm_set_up; echo DONE")
+    assert ready.returncode == 0 and "CUCM is set up." in said(ready) and ready.stderr == ""
+    assert (tmp_path / "asked").read_text().split() == [
+        "-u", "cisco-apps", "--", "/opt/cisco-apps/venv/bin/cisco-apps", "settings", "--ready"]
+    steps = body_of("main").split()
+    assert steps.index("cisco_apps") < steps.index("cucm_set_up") < steps.index("system_user") < steps.index("python_env")
 
 
 def find(tmp_path: Path, host: str = "", dry_run: str = "1", **env: str) -> subprocess.CompletedProcess:
@@ -281,10 +306,18 @@ def test_the_python_environment_is_built_without_an_earlier_builds_files(tmp_pat
     result = installer(tmp_path, "python_env; echo DONE", DRY_RUN="1")
     assert result.returncode == 0, result.stderr
     steps = [line for line in said(result).split("\n") if line.startswith("would run: ")]
-    removed = steps.index("would run: rm -rf opt/cisco-pdm/src/build")
-    built = next(i for i, step in enumerate(steps) if step.startswith("would run: opt/cisco-pdm/venv/bin/pip install "))
-    assert removed == built - 1 and steps[built].endswith(" opt/cisco-pdm/src")
+    pip = "would run: opt/cisco-pdm/venv/bin/pip install --quiet --disable-pip-version-check --upgrade"
+    removed = steps.index("would run: rm -rf opt/cisco-pdm/src/build opt/cisco-apps/src/client/build")
+    # cisco-apps' library first, from its folder; then Cisco PDM.
+    assert steps[removed + 1:removed + 3] == [f"{pip} opt/cisco-apps/src/client", f"{pip} opt/cisco-pdm/src"]
     assert "DONE" in result.stdout
+
+
+def test_the_library_is_never_asked_of_a_package_index():
+    """cisco-apps' library is on no index: a package of its name there would be someone else's."""
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    wanted = [*project["dependencies"], *(d for extra in project.get("optional-dependencies", {}).values() for d in extra)]
+    assert wanted and not any("cisco" in d.lower().replace("_", "-") for d in wanted)
 
 
 @needs_bash
@@ -349,7 +382,7 @@ def test_apache_is_not_restarted_when_nothing_changed(tmp_path):
 
 
 @needs_bash
-def test_apache_shows_a_snippet_that_differs_and_keeps_it_unless_told(tmp_path):
+def test_apache_shows_a_snippet_that_differs_and_replaces_it_unless_told(tmp_path):
     placed_snippets(tmp_path)
     ssl = tmp_path / "etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf"
     ssl.write_bytes(ssl.read_bytes().replace(b"RequestHeader unset X-Cisco-Pdm-Https early\n", b""))  # an older one
@@ -359,9 +392,15 @@ def test_apache_shows_a_snippet_that_differs_and_keeps_it_unless_told(tmp_path):
     assert "etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf differs from Cisco PDM's version:" in text
     assert "+RequestHeader unset X-Cisco-Pdm-Https early" in text
     assert "Replace etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf (kept as etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf.bak)? " \
-           "[y/N] -> n" in text
-    assert "etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf: kept as it is" in text
-    assert "nothing changed: apache2 is not restarted" in text
+           "[Y/n] -> y" in text  # the shared login needs it
+    assert "would run: cp -p etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf.bak" in text
+    assert "would run: systemctl restart apache2" in text
+    # Kept when the admin says so, with a warning.
+    result = installer(tmp_path, 'ask() { return 1; }\n' + APACHE_STEP, env={"WWW_DATA_GROUPS": "cisco-pdm"}, DRY_RUN="1",
+                       HOST="svc.example.net", SITE="svc", CODE=ROOT.as_posix())
+    assert ("WARNING: etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf: kept as it is; Cisco PDM's login may not work with it"
+            in result.stderr)
+    assert "nothing changed: apache2 is not restarted" in said(result)
 
 
 @needs_bash
@@ -384,24 +423,23 @@ def test_the_snippets_go_in_the_sites_cisco_apps_names_for_the_host_cisco_pdm_us
     assert "etc/apache2/voice-ssl.d/cisco-pdm-ssl.conf: written" in said(result)
 
 
-# ----- the host's root page: Cisco PDM's product file, then cisco-apps-update ------------------------------
+# ----- the shared login: Cisco PDM's product file, then cisco-apps-update ----------------------------------
 
 
-def test_the_product_file_is_a_comment_only():
+def test_the_product_file_asks_for_the_shared_login_only():
     raw = PRODUCT_FILE.read_bytes()
     assert raw.endswith(b"\n") and b"\r" not in raw
-    assert tomllib.loads(raw.decode("utf-8")) == {}  # cisco-apps' preset gives Cisco PDM's name, url and notice
-    assert all(line.startswith("# ") for line in raw.decode("utf-8").splitlines())
+    assert tomllib.loads(raw.decode("utf-8")) == {"shared_login": True}  # cisco-apps' preset gives the rest
     assert "Written by Cisco PDM's deploy/install.sh" in raw.decode("utf-8")
 
 
 @needs_bash
-def test_the_root_page_step_writes_the_product_file_then_runs_cisco_apps_update(tmp_path):
+def test_the_shared_login_step_writes_the_product_file_then_runs_cisco_apps_update(tmp_path):
     (tmp_path / "etc/cisco-apps.d").mkdir(parents=True)
-    result = installer(tmp_path, "root_page", DRY_RUN="1", HOST="svc.example.net", CODE=ROOT.as_posix())
+    result = installer(tmp_path, "shared_login", DRY_RUN="1", HOST="svc.example.net", CODE=ROOT.as_posix())
     assert result.returncode == 0, result.stderr
     text = said(result)
-    assert "The host's root page, https://svc.example.net/: Cisco PDM's product file etc/cisco-apps.d/cisco-pdm.toml" in (
+    assert "The shared login, https://svc.example.net/: Cisco PDM's product file etc/cisco-apps.d/cisco-pdm.toml" in (
         text)
     assert "etc/cisco-apps.d/cisco-pdm.toml: written" in text
     assert re.search(r"would run: install -m 644 -o root -g root \S+/deploy/cisco-apps/cisco-pdm\.toml "
@@ -409,7 +447,7 @@ def test_the_root_page_step_writes_the_product_file_then_runs_cisco_apps_update(
     assert text.rstrip().endswith("would run: fake/cisco-apps-update")
     # Already there: unchanged; cisco-apps-update runs all the same (it fetches the missing images).
     (tmp_path / "etc/cisco-apps.d/cisco-pdm.toml").write_bytes(PRODUCT_FILE.read_bytes())
-    result = installer(tmp_path, "root_page", DRY_RUN="0", HOST="svc.example.net", CODE=ROOT.as_posix())
+    result = installer(tmp_path, "shared_login", DRY_RUN="0", HOST="svc.example.net", CODE=ROOT.as_posix())
     assert result.returncode == 0, result.stderr
     assert "etc/cisco-apps.d/cisco-pdm.toml: unchanged" in said(result)
     assert "the page lists 1 application(s): Cisco Phone Directories Manager" in result.stdout
@@ -419,10 +457,28 @@ def test_the_root_page_step_writes_the_product_file_then_runs_cisco_apps_update(
 def test_a_failed_cisco_apps_update_is_a_warning(tmp_path):
     (tmp_path / "etc/cisco-apps.d").mkdir(parents=True)
     (tmp_path / "etc/cisco-apps.d/cisco-pdm.toml").write_bytes(PRODUCT_FILE.read_bytes())
-    result = installer(tmp_path, "root_page; echo DONE", DRY_RUN="0", HOST="svc.example.net", CODE=ROOT.as_posix(),
+    result = installer(tmp_path, "shared_login; echo DONE", DRY_RUN="0", HOST="svc.example.net", CODE=ROOT.as_posix(),
                        CISCO_APPS="false")
     assert result.returncode == 0 and "DONE" in result.stdout, result.stderr
-    assert "WARNING: cisco-apps-update failed (above): the root page may not list Cisco PDM yet" in result.stderr
+    assert "WARNING: cisco-apps-update failed (above): nobody may be able to log in to Cisco PDM yet" in result.stderr
+
+
+@needs_bash
+def test_the_last_step_tells_whether_the_login_answers(tmp_path):
+    dry = installer(tmp_path, "check_login", DRY_RUN="1")
+    assert dry.returncode == 0 and ("would run: runuser -u cisco-pdm -- opt/cisco-pdm/venv/bin/cisco-pdm -c "
+                                    "etc/cisco-pdm/config.toml check") in said(dry)
+    # The service of cisco-apps opens Cisco PDM's socket after its update: a few tries.
+    third = ('TRIES=$PWD/tries\n'  # the step runs it from /
+             'runuser() { echo x >> "$TRIES"; [ "$(wc -l < "$TRIES")" -ge 3 ] || { echo "no answer"; return 1; }; }\n')
+    result = installer(tmp_path, third + "check_login; echo DONE")
+    assert result.returncode == 0 and "it answers" in said(result) and "DONE" in result.stdout, result.stderr
+    assert (tmp_path / "tries").read_text().count("x") == 3 and "WARNING" not in result.stderr
+    result = installer(tmp_path, 'runuser() { echo "CUCM publisher not set up yet"; }\ncheck_login; echo DONE')
+    assert result.returncode == 0 and "WARNING: CUCM is not set up yet on Cisco Apps Administration" in result.stderr
+    result = installer(tmp_path, 'runuser() { echo "Login does not answer"; return 1; }\ncheck_login; echo DONE')
+    assert result.returncode == 0 and "DONE" in result.stdout and "Login does not answer" in said(result)
+    assert "WARNING: the shared login does not answer Cisco PDM (above): systemctl status cisco-apps" in result.stderr
 
 
 @needs_bash

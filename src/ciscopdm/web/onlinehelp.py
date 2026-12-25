@@ -16,15 +16,13 @@ from the fixed list TOPICS, never from the request's path: no other template can
 
 from __future__ import annotations
 
-import asyncio
 import importlib.metadata
 import logging
 import platform
 import socket
-import sqlite3
 import time
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from starlette.requests import Request
@@ -34,7 +32,7 @@ import ciscopdm
 from ciscopdm.plural import plural
 
 if TYPE_CHECKING:
-    from ciscopdm.web.sessions import Session
+    from ciscoapps_client import Session
 
 log = logging.getLogger(__name__)
 
@@ -64,12 +62,11 @@ SECTIONS = (
         Topic("about", "About Page"),
     )),
     Section("System Menu", (
-        Topic("administrators", "Administrators"),
+        Topic("settings-pages", "How the Settings Pages Work"),
         Topic("stalwart-servers", "Stalwart Servers"),
-        Topic("cucm-settings", "CUCM Settings"),
+        Topic("cucm-refresh", "CUCM Refresh Settings"),
         Topic("phone-settings", "Phone Settings"),
         Topic("line-services", "Directory Sync Jobs"),
-        Topic("site-access", "Configuration Site Access"),
     )),
     Section("Directory Menu", (
         Topic("line-directories", "Line Directory"),
@@ -83,7 +80,6 @@ TOPICS = {topic.id: topic for section in SECTIONS for topic in section.topics}
 # “This Page”: the topic of each page, by its template (topic_for()).
 BY_TEMPLATE = {
     "about.html": "about",
-    "admins.html": "administrators",
     "stalwart_servers.html": "stalwart-servers",
     "stalwart_server.html": "stalwart-servers",
     "confirm_server.html": "stalwart-servers",
@@ -97,15 +93,16 @@ BY_TEMPLATE = {
     "source.html": "sources",
     "source_new.html": "sources",
     "confirm.html": "sources",
+    "restart.html": "settings-pages",
 }
-BY_SETTINGS_PAGE = {"cucm": "cucm-settings", "phones": "phone-settings", "access": "site-access"}
+BY_SETTINGS_PAGE = {"cucm": "cucm-refresh", "phones": "phone-settings"}
 BY_LIST = {"lines": "line-directories", "shared": "shared-directories",
            "servers": "stalwart-servers"}  # a 404 page, by the list it leads back to
 
 
 def topic_for(template: str, context: dict) -> str | None:
     """The help topic of a page (“Help > This Page”), from its template and what it shows;
-    None for a page without one (the setup wizard, the login page): “Contents”."""
+    None for a page without one: “Contents”."""
     if template in ("directory.html", "confirm_delete.html"):
         return "shared-directories" if context.get("shared") else "line-directories"
     if template == "settings.html":
@@ -198,16 +195,6 @@ class HelpPages:
             previous_login=session.previous_login,
         )
 
-    async def _record_login(self, userid: str, address: str) -> tuple[str, str] | None:
-        """Store a successful login (the About page's "last logged in"); returns the one
-        before it. A database error is logged: the login itself goes on."""
-        try:
-            return await asyncio.to_thread(self.state.store.record_login, userid, datetime.now(UTC).isoformat(),
-                                           address)
-        except sqlite3.Error as exc:
-            log.warning("could not store the login of %s: %s", userid, exc)
-            return None
-
     # ----- the online help ----------------------------------------------------------------
 
     async def redirect_help(self, request: Request) -> Response:
@@ -238,7 +225,8 @@ class HelpPages:
         help_url = self.base + HELP_PATH
         html = self._env.get_template("help.html").render(
             base=self.base,
-            css=f"{self.base}/static/cisco-pdm.css?v={self._css_version}",
+            css=self._css_url,
+            apps_help=f"{self.site}/cisco-apps/help",
             help_url=help_url,
             sections=sections,
             topic=topic.id if topic is not None else None,

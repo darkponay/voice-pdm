@@ -15,7 +15,8 @@ from ciscopdm.config import StalwartConfig
 from ciscopdm.contacts import Contact
 from ciscopdm.server import State
 from ciscopdm.stalwart.client import StalwartAuthError, StalwartError
-from ciscopdm.stalwart.sync import GONE, StalwartSync, book_ref, book_settings, mark_unconfigured
+from ciscopdm.stalwart.books import more_rights
+from ciscopdm.stalwart.sync import GONE, NOT_READ_ONLY, StalwartSync, book_ref, book_settings, mark_unconfigured
 from ciscopdm.store import Store, StoreError
 from tests.test_phone import make_state
 from tests.test_stalwart import PASSWORD as PASSWORD_OK
@@ -487,3 +488,8 @@ def test_a_source_of_a_server_gone_from_the_page_says_how_to_fix_it(store):
     mark_unconfigured(store, [])
     message = store.source(sid).message
     assert "System > Stalwart Servers" in message and "[[stalwart]]" not in message
+
+
+def test_a_books_extra_rights_are_named_in_words():
+    note = NOT_READ_ONLY.format(reason=", ".join(more_rights({"mayRead", "mayShare", "mayWrite"})))
+    assert "mayWrite" not in note and "(write, share)" in note

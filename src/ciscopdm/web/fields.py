@@ -24,18 +24,15 @@ from typing import Any
 
 from ciscopdm import config as config_mod
 from ciscopdm.config import Config, ConfigError
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.admins import MAX_NAME, MAX_REFRESH_SECONDS, name_problem
 from ciscopdm.net import parse_ip
 from ciscopdm.plural import plural
 
-AXL_VERSION_RE = re.compile(r"^[0-9]{1,2}\.[0-9]{1,2}$")
 TEXT_MAX = 255
 LIST_MAX = 50  # names, addresses or prefixes in one list
-MAX_PEM_SHOWN = 2 * config_mod.MAX_PEM
+NAME_SHOWN = 128  # characters of a refused name that its message repeats
 CR, LF, CRLF = "\r", "\n", "\r\n"
-LIMITS = {"max_name": MAX_NAME, "max_seconds": MAX_REFRESH_SECONDS,  # the placeholders of the fields' texts
-          "max_writes": config_mod.MAX_LINE_WRITES_PER_DAY, "max_minutes": config_mod.MAX_LINE_SYNC_MINUTES}
+LIMITS = {"max_writes": config_mod.MAX_LINE_WRITES_PER_DAY,  # the placeholders of the fields' texts
+          "max_minutes": config_mod.MAX_LINE_SYNC_MINUTES}
 
 
 def refused(count: int) -> str:
@@ -57,8 +54,8 @@ class FieldProblem(Exception):
 class Field:
     key: str  # "section.name", as config.PAGE_SETTINGS
     label: str
-    kind: str  # "text", "int", "lines" (one per line), "words" (spaces, commas or lines), "choice", "bool", "pem"
-    note: str  # under the field: what it is ({max_name}, {max_seconds}, {max_writes}: LIMITS)
+    kind: str  # "text", "int", "words" (spaces, commas or lines), "choice", "bool"
+    note: str  # under the field: what it is ({max_writes}, {max_minutes}: LIMITS)
     error: str  # when a value is refused (as the note)
     choices: tuple[tuple[str, str], ...] = ()  # (value, as the page names it)
     required: bool = False
@@ -67,13 +64,11 @@ class Field:
 
     @property
     def name(self) -> str:
-        """The form field's name ("cucm.publisher" -> "cucm-publisher")."""
+        """The form field's name ("phones.language" -> "phones-language")."""
         return self.key.replace(".", "-").replace("_", "-")
 
 
 YES_NO = (("1", "Yes"), ("0", "No"))
-LIST_RULE = ("One name per line ({max_name} characters at most), without quotation marks, backslashes or control "
-             "characters.")
 CHOOSE = "Choose one of the values offered."
 
 FIELDS: dict[str, Field] = {f.key: f for f in (
@@ -82,29 +77,10 @@ FIELDS: dict[str, Field] = {f.key: f for f in (
           "CH…).",
           "Type a known two-letter country code (FR, BE, CH, GB for the United Kingdom…).",
           required=True, size=4, placeholder="FR"),
-    Field("cucm.publisher", "CUCM Publisher", "text",
-          "The publisher's name (FQDN), as written in its Tomcat certificate, or its IP address. Cisco PDM sends its "
-          "AXL requests there (port 8443).",
-          "Type the publisher's name (FQDN) or IP address, without https://, port or path.",
-          required=True, size=40, placeholder="cucm-pub.example.net"),
-    Field("cucm.api_user", "Cisco PDM AXL Account", "text",
-          "Cisco PDM's CUCM application user (AXL and RisPort70), for example cisco-pdm-api (see the README, “CUCM "
-          "setup”).",
-          "Type the user ID of a CUCM application user ({max_name} characters at most, without quotation marks, "
-          "backslashes, “:” or control characters).",
-          required=True, size=30, placeholder="cisco-pdm-api"),
-    Field("cucm.axl_version", "AXL Version", "text",
-          "The AXL schema version: CUCM's (15.0 for CUCM 15) or an older one.",
-          "The AXL version is written like 15.0 or 14.0.", required=True, size=6, placeholder="15.0"),
     Field("cucm.risport_nodes", "RisPort70 Nodes", "words",
-          "The CUCM nodes asked where the phones are registered, tried in order: one name or IP address per line. "
-          "Empty: the publisher.",
+          "The CUCM servers asked where the phones are registered, tried in order: one name or IP address per line. "
+          "Empty: the publisher, which answers for the whole cluster.",
           "One node per line: its name (FQDN) or IP address, without https://, port or path.", size=40),
-    Field("cucm.ca_pem", "CUCM Certificate", "pem",
-          "CUCM's Tomcat certificate (self-signed), or the one of the authority that signed it, in PEM format. "
-          "Empty: the system's authorities.",
-          "Paste one or more certificates in PEM format (-----BEGIN CERTIFICATE----- … -----END "
-          "CERTIFICATE-----)."),
     Field("cucm.device_ownership", "A User's Phones", "choice",
           "The phones that belong to a CUCM user (the Users column of the line directories' list).",
           CHOOSE,
@@ -172,19 +148,6 @@ FIELDS: dict[str, Field] = {f.key: f for f in (
           "http://server.example.net/pdm.",
           "An http:// (or https://) address like http://server.example.net/pdm, without “?” or “#”.",
           required=True, size=50, placeholder="http://server.example.net/pdm"),
-    Field("web.timezone", "Time Zone", "text",
-          "The time zone of the times shown on these pages, for example Europe/Paris. Empty: the server's.",
-          "An IANA time zone like Europe/Paris, or nothing.", size=30, placeholder="Europe/Paris"),
-    Field("web.admin_groups", "Administration Groups", "lines",
-          "The CUCM access control groups whose members (application or end users) administer Cisco PDM: one per "
-          "line.",
-          LIST_RULE, size=40),
-    Field("web.admin_users", "Administrator Accounts", "lines",
-          "CUCM accounts that administer Cisco PDM whatever their groups: one per line.",
-          LIST_RULE, size=40),
-    Field("web.admin_refresh_seconds", "Administrator Refresh (seconds)", "int",
-          "The interval between two readings of the administrator list in CUCM (30 to {max_seconds}).",
-          "A number of seconds from 30 to {max_seconds}.", size=6),
 )}
 assert set(FIELDS) == set(config_mod.PAGE_SETTINGS), "every page setting has a field"
 
@@ -199,17 +162,10 @@ def filled(field: Field) -> Field:
     return dataclasses.replace(field, note=field_text(field.note), error=field_text(field.error))
 
 
-def filled_fields() -> dict[str, Field]:
-    """FIELDS as a page shows them (filled())."""
-    return {key: filled(f) for key, f in FIELDS.items()}
-
-
 def shown(cfg: Config, key: str) -> Any:
     """The value `cfg` holds for this setting, as the database would keep it."""
     section, name = key.split(".", 1)
     value = getattr(getattr(cfg, section), name)
-    if key == "cucm.risport_nodes":  # as configured: empty means "the publisher" (an explicit list stays)
-        return list(cfg.cucm.risport_nodes_set)
     if key == "phones.expressway_ips":
         return sorted(str(ip) for ip in value)
     if isinstance(value, tuple):
@@ -219,7 +175,7 @@ def shown(cfg: Config, key: str) -> Any:
 
 def as_text(field: Field, value: Any) -> str:
     """A stored value as its form field shows it."""
-    if field.kind in ("lines", "words"):
+    if field.kind == "words":
         return "\n".join(str(v) for v in value or ())
     if field.kind == "bool":
         return "1" if value else "0"
@@ -229,12 +185,9 @@ def as_text(field: Field, value: Any) -> str:
 def parse(field: Field, text: str) -> Any:
     """What was typed in a field, as it would be stored. FieldProblem if it cannot be."""
     text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if field.kind == "pem":
-        return text.strip()  # as config.py keeps it
-    if field.kind in ("lines", "words"):
-        parts = text.split("\n") if field.kind == "lines" else re.split(r"[\s,;]+", text)
+    if field.kind == "words":
         values: list[str] = []
-        for part in parts:
+        for part in re.split(r"[\s,;]+", text):
             part = _clean(part)
             if part and part.casefold() not in {v.casefold() for v in values}:
                 values.append(part)
@@ -273,9 +226,7 @@ def parse(field: Field, text: str) -> Any:
 def parse_lenient(field: Field, text: str) -> Any:
     """What was typed in a refused field, to show it again as typed (not stored)."""
     text = text.replace(CRLF, LF).replace(CR, LF)
-    if field.kind == "pem":
-        return text.strip()[:MAX_PEM_SHOWN]
-    if field.kind in ("lines", "words"):
+    if field.kind == "words":
         return [_clean(p)[:TEXT_MAX] for p in text.split(LF) if _clean(p)][:LIST_MAX * 2]
     return _clean(text)[:TEXT_MAX]
 
@@ -289,27 +240,11 @@ def check(field: Field, value: Any, path: Path) -> None:
     """Validate one value as config.py does, with the page's own message (FieldProblem)."""
     if field.required and value in ("", [], None):
         raise FieldProblem(field.key, field_text(field.error))
-    if field.key == "cucm.axl_version" and not AXL_VERSION_RE.fullmatch(str(value)):
-        raise FieldProblem(field.key, field_text(field.error))
-    if field.key == "cucm.api_user" and (name_problem(value) is not None or ":" in value):
-        raise FieldProblem(field.key, field_text(field.error))
-    if field.kind == "lines" and any(name_problem(v) is not None for v in value):
-        bad = next(v for v in value if name_problem(v) is not None)
-        raise FieldProblem(field.key, "“{name}”: {error}".format(name=bad[:MAX_NAME], error=field_text(field.error)))
     if field.key == "phones.line_services_excluded" and isinstance(value, list):
         bad = next((v for v in value if not isinstance(v, str) or not config_mod.DEVICE_NAME_RE.fullmatch(v)), None)
         if bad is not None:
-            raise FieldProblem(field.key, "“{name}”: {error}".format(name=str(bad)[:MAX_NAME],
+            raise FieldProblem(field.key, "“{name}”: {error}".format(name=str(bad)[:NAME_SHOWN],
                                                                      error=field_text(field.error)))
-    if field.key == "cucm.ca_pem" and value:
-        if len(value) > config_mod.MAX_PEM or "-----BEGIN CERTIFICATE-----" not in value:
-            raise FieldProblem(field.key, field_text(field.error))
-        try:
-            soap.tls_context(value)
-        except soap.CucmError:
-            raise FieldProblem(field.key, "This text is not a readable PEM certificate: paste the whole certificate, "
-                                          "the -----BEGIN CERTIFICATE----- and -----END CERTIFICATE----- lines "
-                                          "included.")
     overrides = {field.key: value}
     # The rule between the two registration intervals is checked on the whole (fields.whole()):
     # alone, one of them gets a partner that cannot conflict with it.
@@ -343,8 +278,6 @@ def whole(path: Path, overrides: Mapping[str, Any]) -> Config:
 WHOLE_PROBLEMS = (
     ("registration_max_age_seconds must be at least twice", "cucm.registration_max_age_seconds",
      "The registration validity must be at least twice the registration refresh."),
-    ("web.admin_groups and web.admin_users are both empty", "web.admin_groups",
-     "The administration groups and accounts are both empty: nobody could log in to the configuration site."),
 )
 
 
@@ -357,19 +290,8 @@ def whole_problem(exc: ConfigError) -> tuple[str | None, str]:
     return None, "The complete configuration is refused ({reason}).".format(reason=text)
 
 
-def startable(cfg: Config) -> str | None:
-    """Why the service could not start normally with `cfg` (the page's message), or None."""
-    if not cfg.cucm_set:
-        return ("The CUCM publisher and Cisco PDM's AXL account must stay set: without them, Cisco PDM would restart "
-                "in setup mode.")
-    if not cfg.web.phone_base_url:
-        return "Cisco PDM's address for phones must stay set: without it, Cisco PDM would restart in setup mode."
-    return None
-
-
-def digest(settings: Mapping[str, Any], keys: Iterable[str], extra: object = None) -> str:
-    """A short digest of the settings a page shows (and of `extra`, e.g. when the password
-    was set): a page saved over settings changed since it was shown is refused."""
-    shown_now = {k: settings.get(k) for k in sorted(keys)}
-    text = json.dumps([shown_now, extra], sort_keys=True, default=str)
+def digest(settings: Mapping[str, Any], keys: Iterable[str]) -> str:
+    """A short digest of the settings a page shows: a page saved over settings changed since it
+    was shown is refused."""
+    text = json.dumps({k: settings.get(k) for k in sorted(keys)}, sort_keys=True, default=str)
     return hashlib.sha256(text.encode()).hexdigest()[:20]

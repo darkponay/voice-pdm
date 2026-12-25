@@ -14,6 +14,7 @@ The result says so, so that the cache keeps its older data for the missing phone
 
 from __future__ import annotations
 
+import asyncio
 import ssl
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -26,6 +27,7 @@ from ciscopdm.cucm import soap
 
 RIS_NS = "http://schemas.cisco.com/ast/soap"
 MAX_BATCH = 2000
+PROBE_DEVICE = "SEP000000000000"  # probe() asks about this (absent) phone: one query, nothing read
 
 # A PartiallyRegistered phone (some lines failed, e.g. more DNs than buttons) still works.
 _STATUS_RANK = {"Registered": 2, "PartiallyRegistered": 1}
@@ -68,19 +70,37 @@ class RisClient:
         batch_size: int = MAX_BATCH,
         guard: soap.AuthGuard | None = None,
     ) -> None:
-        self._guard = guard or soap.AuthGuard()
         self.nodes = tuple(nodes)
         if not self.nodes:
             raise ValueError("at least one RisPort70 node is needed")
         if not 1 <= batch_size <= MAX_BATCH:
             raise ValueError(f"batch_size must be between 1 and {MAX_BATCH}")
         self.batch_size = batch_size
+        self._timeout, self._transport = timeout, transport
+        self._lock = asyncio.Lock()
+        self._connect(user, password, verify, guard or soap.AuthGuard())
+
+    def _connect(self, user: str, password: str, verify: ssl.SSLContext | bool, guard: soap.AuthGuard) -> None:
+        self._guard = guard
         self._http = httpx.AsyncClient(
             auth=httpx.BasicAuth(user, password),
             verify=verify,
-            timeout=timeout,
-            transport=transport,
+            timeout=self._timeout,
+            transport=self._transport,
         )
+
+    async def reconnect(self, user: str, password: str, *, verify: ssl.SSLContext | bool = True,
+                        guard: soap.AuthGuard | None = None) -> None:
+        """Between two requests, another login or certificate of the same CUCM (as AxlClient.reconnect)."""
+        async with self._lock:
+            old = self._http
+            self._connect(user, password, verify, guard or self._guard)
+            await old.aclose()
+
+    async def probe(self, nodes: Iterable[str]) -> None:
+        """Do these nodes answer this client's login (one query, about a phone that does not exist)? Raises the last
+        one's error when none does."""
+        await self._post_any_node(_request([PROBE_DEVICE], 1), tuple(nodes))
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -139,19 +159,20 @@ class RisClient:
             raise soap.CucmError("; ".join(result.problems))
         return result
 
-    async def _post_any_node(self, body: bytes) -> Element:
+    async def _post_any_node(self, body: bytes, nodes: tuple[str, ...] | None = None) -> Element:
         """Try each node in order, moving on only when a node is unreachable or
         broken. Credential errors, rate limits and SOAP faults are not retried:
         another node would give the same answer and it would cost another query."""
         last_error: Exception | None = None
-        for node in self.nodes:
+        for node in nodes or self.nodes:
             url = f"https://{soap.url_host(node)}:8443/realtimeservice2/services/RISService70"
-            try:
-                return await self._guard.post(self._http, url, "selectCmDeviceExt", body)
-            except (soap.CucmAuthError, soap.CucmForbidden, soap.CucmRateLimited, soap.CucmFault):
-                raise
-            except (httpx.TransportError, soap.CucmError) as exc:
-                last_error = exc
+            async with self._lock:
+                try:
+                    return await self._guard.post(self._http, url, "selectCmDeviceExt", body)
+                except (soap.CucmAuthError, soap.CucmForbidden, soap.CucmRateLimited, soap.CucmFault):
+                    raise
+                except (httpx.TransportError, soap.CucmError) as exc:
+                    last_error = exc
         raise soap.CucmError(f"no RisPort70 node answered: {last_error}")
 
 

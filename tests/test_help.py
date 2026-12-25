@@ -13,10 +13,9 @@ import jinja2
 import pytest
 
 from ciscopdm.config import StalwartConfig
-from ciscopdm.store import Store
 from ciscopdm.web import onlinehelp
 from ciscopdm.web.onlinehelp import SECTIONS, TOPICS, long_date
-from tests.test_web import BASE, ORIGIN, login, web  # noqa: F401 - pytest fixture
+from tests.test_web import BASE, LOGIN, login, web  # noqa: F401 - pytest fixture
 
 TEMPLATES = Path(onlinehelp.__file__).parent / "templates"
 HELP = TEMPLATES / "help"
@@ -48,10 +47,8 @@ def test_the_menus_are_cucms_system_first_help_last_with_nouns(web):  # noqa: F8
     login(client)
     english = client.get("/ui/s/").text
     assert menus(english) == [
-        ("System", [(f"{BASE}/admins", "Administrators"), (f"{BASE}/stalwart/servers", "Stalwart Servers"),
-                    (f"{BASE}/settings/cucm", "CUCM Settings"), (f"{BASE}/settings/phones", "Phone Settings"),
-                    (f"{BASE}/line-services", "Directory Sync Jobs"),
-                    (f"{BASE}/settings/access", "Configuration Site Access")]),
+        ("System", [(f"{BASE}/stalwart/servers", "Stalwart Servers"), (f"{BASE}/settings/cucm", "CUCM Refresh Settings"),
+                    (f"{BASE}/settings/phones", "Phone Settings"), (f"{BASE}/line-services", "Directory Sync Jobs")]),
         # Each item opens its Find and List page; “Add New” is there. The Stalwart address books
         # only once Cisco PDM has a Stalwart server.
         ("Directory", [(f"{BASE}/n/", "Line Directory"), (f"{BASE}/s/", "Additional Directory")]),
@@ -65,9 +62,6 @@ def test_the_menus_are_cucms_system_first_help_last_with_nouns(web):  # noqa: F8
 
 def test_the_header_shows_the_user_then_about_then_logout(web):  # noqa: F811
     client, *_ = web
-    login_page = client.get("/ui/login").text
-    assert 'class="hdr-home" href' not in login_page  # nobody to send to the About page yet
-    assert '<a class="hdr-link hdr-skip" href="#navskip">' in login_page
     login(client)
     page = client.get("/ui/n/").text
     user = page[page.index('<div class="hdr-user">'):page.index("</header>")]
@@ -111,11 +105,8 @@ def test_login_lands_on_about_as_cucms_home_page(web, monkeypatch):  # noqa: F81
     monkeypatch.setattr(onlinehelp.socket, "gethostname", lambda: "svc1")
     monkeypatch.setattr(onlinehelp.platform, "python_version", lambda: "3.13.5")
     state.inventory = dataclasses.replace(state.inventory, loaded_at=time.time() - 150)  # read 2.5 minutes ago
-    response = login(client)
-    assert response.status_code == 303 and response.headers["location"] == f"{BASE}/about"
-    assert client.get("/ui/login").headers["location"] == f"{BASE}/about"  # already logged in
-    assert client.get("/ui/go?to=home").headers["location"] == f"{BASE}/about"  # Navigation > Go
-    about = client.get("/ui/about")
+    about = login(client)
+    assert client.get("/ui/").headers["location"] == f"{BASE}/about"  # Cisco PDM's own address
     page = text(about)
     assert about.status_code == 200 and "<title>Cisco Phone Directories Manager</title>" in page
     parts = home(page)
@@ -127,21 +118,17 @@ def test_login_lands_on_about_as_cucms_home_page(web, monkeypatch):  # noqa: F81
     assert parts["facts"][3] == "Last Successful CUCM Read: 2 minutes ago"  # CUCM's: its last backup
     assert len(parts["facts"]) == 4 and "Stalwart" not in parts["band"]  # no Stalwart server: no line
     # CUCM shows the login before this one: there is none yet.
-    assert parts["login"] == "User gbernard has no earlier login to Cisco PDM on record."
+    assert parts["login"] == "User gbernard has no earlier login to this server on record."
     assert parts["notice"][:2] == ["Cisco PDM 9.8.7<br>Not a Cisco product.",
                                    "Cisco PDM gives the Cisco IP phones of this CUCM cluster their directories: a "
                                    "directory for each line, and additional directories. It reads "
-                                   "CUCM with its own account (AXL, RisPort70) and checks administrators' passwords "
-                                   "through CUCM."]
+                                   "CUCM (AXL, RisPort70) with the account set on Cisco Apps Administration."]
     assert parts["notice"][3] == (f'For information about Cisco PDM please see its <a href="{BASE}/help/" '
                                   'target="HelpSystem">Online Help</a>.')
-    first = state.store.record_login("gbernard", "2026-11-20T08:00:00+00:00", "192.0.2.7")
-    assert first is not None and first[1] != "192.0.2.7"  # the login above, kept
-    client.cookies.clear()
-    login(client)
+    login(client, previous_login=("2026-11-20T08:00:00+00:00", "192.0.2.7"))
     # As CUCM writes it: "User axladmin last logged in to this cluster on Tuesday, November 24, 2026 2:10 AM CET, ..."
     again = home(text(client.get("/ui/about")))
-    assert re.fullmatch(r"User gbernard last logged in to Cisco PDM on Friday, November 20, 2026 \d{1,2}:00 [AP]M "
+    assert re.fullmatch(r"User gbernard last logged in to this server on Friday, November 20, 2026 \d{1,2}:00 [AP]M "
                         r"\S+, from 192\.0\.2\.7 using HTTPS", again["login"])
 
 
@@ -162,17 +149,6 @@ def test_a_date_as_cucms_home_page_writes_it():
 def test_the_last_reads_age_as_cucms_last_backup(seconds, en):
     assert onlinehelp.age(1000.0, now=1000.0 + seconds) == en
     assert onlinehelp.age(None) is None
-
-
-def test_each_login_is_stored_and_the_previous_one_returned(tmp_path):
-    store = Store(tmp_path / "db")
-    assert store.record_login("GBernard", "2026-11-20T08:00:00+00:00", "192.0.2.7") is None
-    assert store.record_login("gbernard", "2026-11-21T09:00:00+00:00", "2001:db8::5") == (
-        "2026-11-20T08:00:00+00:00", "192.0.2.7")
-    assert store.record_login("GBERNARD", "2026-11-22T10:00:00+00:00", "?") == (
-        "2026-11-21T09:00:00+00:00", "2001:db8::5")
-    assert store.record_login("axladmin", "2026-11-22T10:00:00+00:00", "192.0.2.8") is None  # one row per account
-    store.close()
 
 
 def test_about_says_when_cucm_was_not_read_yet(web):  # noqa: F811
@@ -210,10 +186,8 @@ def test_about_has_a_stalwart_line_only_with_stalwart_servers(web, monkeypatch):
 
 
 def test_far_dates_never_break_a_page(web):  # noqa: F811
-    from datetime import timedelta, timezone
-
-    *_, admin = web
-    admin._tz = timezone(timedelta(hours=1), "CET")  # east of UTC: 9999-12-31 23:59 UTC is past year 9999 there
+    _, state, _, admin = web
+    state.shared = dataclasses.replace(state.shared, timezone="Europe/Paris")  # past year 9999 there, east of UTC
     never = "9999-12-31T23:59:59+00:00"  # a certificate "valid until" with no end (RFC 5280)
     assert admin._when(never) == never and admin._long_when(never) == never  # shown as stored, no 500
     assert admin._when("2026-11-24T01:10:00+00:00") == "2026-11-24 02:10 CET"
@@ -221,7 +195,7 @@ def test_far_dates_never_break_a_page(web):  # noqa: F811
 
 def test_about_needs_a_session(web):  # noqa: F811
     client, *_ = web
-    assert client.get("/ui/about").headers["location"] == f"{BASE}/login"
+    assert client.get("/ui/about").headers["location"] == LOGIN
 
 
 # ----- the online help ---------------------------------------------------------------------------
@@ -229,7 +203,7 @@ def test_about_needs_a_session(web):  # noqa: F811
 
 def test_contents_lists_every_topic_by_menu_in_its_own_window(web):  # noqa: F811
     client, *_ = web
-    assert client.get("/ui/help/").headers["location"] == f"{BASE}/login"  # a session, as every page
+    assert client.get("/ui/help/").headers["location"] == LOGIN  # a session, as every page
     login(client)
     assert client.get("/ui/help").headers["location"] == f"{BASE}/help/"
     response = client.get("/ui/help/")
@@ -247,7 +221,7 @@ def test_contents_lists_every_topic_by_menu_in_its_own_window(web):  # noqa: F81
     for topic in TOPICS.values():
         assert f'<a href="{BASE}/help/{topic.id}">{topic.title}</a>' in page, topic.id
     assert [t.id for t in SECTIONS[2].topics] == [
-        "administrators", "stalwart-servers", "cucm-settings", "phone-settings", "line-services", "site-access"]
+        "settings-pages", "stalwart-servers", "cucm-refresh", "phone-settings", "line-services"]
     assert [t.id for t in SECTIONS[3].topics] == [
         "line-directories", "shared-directories", "stalwart-books", "sources"]
 
@@ -265,6 +239,8 @@ def test_each_topic_has_its_page_with_the_contents_on_its_left(web, topic):  # n
     assert f"<h2>{TOPICS[topic].title}</h2>" in main
     for linked in re.findall(re.escape(BASE) + r"/help/([^\"#]*)", main):
         assert linked in TOPICS, (topic, linked)  # a topic links only to topics that exist
+    for linked in re.findall(r'href="https://testserver/cisco-apps/help/([^"#]*)"', main):
+        assert linked in ("login", "administrators", "cucm-settings"), (topic, linked)  # topics of cisco-apps' help
 
 
 def test_every_topic_is_a_template_of_help():
@@ -275,22 +251,22 @@ def test_every_topic_is_a_template_of_help():
         assert Path(env.get_template(f"{onlinehelp.HELP_DIR}/{topic}.html").filename) == HELP / f"{topic}.html"
 
 
-@pytest.mark.parametrize("topic, page", [("about", "about.html"), ("login", "login.html")])
-def test_a_topic_named_as_a_page_is_the_topic_never_the_page(web, topic, page):  # noqa: F811
+def test_a_topic_named_as_a_page_is_the_topic_never_the_page(web):  # noqa: F811
     client, *_ = web
+    topic, page = "about", "about.html"
     login(client)
     response = client.get(f"/ui/help/{topic}")
     assert response.status_code == 200
     main = response.text[response.text.index('<main class="help-topic"'):]
     assert (HELP / f"{topic}.html").read_text(encoding="utf-8").splitlines()[0] in main  # its <h2>
-    assert (TEMPLATES / page).exists() and 'type="password"' not in response.text and "<form" not in main
+    assert (TEMPLATES / page).exists() and "<form" not in main
 
 
 @pytest.mark.parametrize("path", [
     "/ui/help/nope", "/ui/help/en", "/ui/help/..%2Fabout.html", "/ui/help/about.html", "/ui/help/%2E%2E",
     "/ui/help/en%2Fabout", "/ui/help/en/about", "/ui/help/en/login", "/ui/help/ABOUT",
     # templates outside help/ (pages, the help window itself, an include) are never topics
-    "/ui/help/help", "/ui/help/base", "/ui/help/admins", "/ui/help/notfound", "/ui/help/_header",
+    "/ui/help/help", "/ui/help/base", "/ui/help/settings", "/ui/help/notfound", "/ui/help/_status",
     "/ui/help/..%2Fbase", "/ui/help/help%2Fabout", "/ui/help/%2E%2E%2Flogin",
 ])
 def test_an_unknown_topic_is_404_never_a_file(web, path):  # noqa: F811
@@ -312,7 +288,7 @@ QUERIES = {"/ui/line-services/job": "?id=1"}
 
 
 def test_every_page_opens_its_own_help_topic(web, monkeypatch):  # noqa: F811
-    client, state, uds, admin = web
+    client, state, _, admin = web
     shared = state.store.add_shared("Fournisseurs")
     source = state.store.add_source("+33140000101", "manual", "Accueil", contacts=[])
     state.store.add_stalwart_server(StalwartConfig("lab", "https://mail.example.test", "cisco-pdm@example.test"),
@@ -321,7 +297,7 @@ def test_every_page_opens_its_own_help_topic(web, monkeypatch):  # noqa: F811
     login(client)
     seen = {}
     for route in admin.routes():
-        if "GET" not in (route.methods or ()) or route.path in NOT_PAGES or route.path.startswith("/ui/setup"):
+        if "GET" not in (route.methods or ()) or route.path in NOT_PAGES:
             continue
         path = re.sub(r"\{(\w+)\}", lambda m: params[m.group(1)], route.path) + QUERIES.get(route.path, "")
         response = client.get(path)
@@ -341,8 +317,7 @@ def test_every_page_opens_its_own_help_topic(web, monkeypatch):  # noqa: F811
     assert seen["/ui/n/"] == "line-directories" and seen["/ui/about"] == "about"
     assert seen["/ui/s/{sid}"] == "shared-directories"
     assert seen["/ui/src/{source_id}"] == "sources" and seen["/ui/n/{digits}/src/new"] == "sources"
-    assert seen["/ui/settings/cucm"] == "cucm-settings" and seen["/ui/settings/phones"] == "phone-settings"
-    assert seen["/ui/settings/access"] == "site-access" and seen["/ui/admins"] == "administrators"
+    assert seen["/ui/settings/cucm"] == "cucm-refresh" and seen["/ui/settings/phones"] == "phone-settings"
     assert seen["/ui/line-services"] == "line-services"
     assert seen["/ui/stalwart/servers"] == seen["/ui/stalwart/servers/{name}"] == "stalwart-servers"
     assert seen["/ui/stalwart"] == "stalwart-books"

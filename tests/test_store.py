@@ -159,7 +159,7 @@ def schema_11(path):
     db = sqlite3.connect(path)
     replay(db, 11)
     db.executemany("INSERT INTO setting (key, value, set_at, set_by) VALUES (?, ?, ?, ?)",
-                   [("web.self_care_portal", "true", AT, "gbernard"), ("web.timezone", '"Europe/Paris"', AT, None)])
+                   [("web.self_care_portal", "true", AT, "gbernard"), ("phones.language", '"fr"', AT, None)])
     db.executemany("INSERT INTO directory (number, label, updated_at) VALUES (?, ?, ?)",
                    [(PERSONAL, "Contacts de David", AT), ("+33140000101", "Bureau", AT)])
     db.execute("INSERT INTO directory_user (number, userid) VALUES (?, ?)", (PERSONAL, "dlee"))
@@ -214,9 +214,9 @@ def test_schema_11_upgrades_to_14_as_an_installed_database(tmp_path):
     store = Store(path)
     try:
         db = store._db
-        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         # The portal's setting is gone (the service would refuse it), the others are kept.
-        assert store.settings() == {"web.timezone": "Europe/Paris"}
+        assert store.settings() == {"phones.language": "fr"}
         assert set(store.settings()) <= set(config.PAGE_SETTINGS)
         # 12: the “Phone Contacts” source and its contacts are gone. 13: the personal directory too, with
         # its Stalwart book and its typed entries; its key is a deleted one. The line directory is kept.
@@ -234,33 +234,22 @@ def test_schema_11_upgrades_to_14_as_an_installed_database(tmp_path):
         # by 13; not by 14: phones do not show notes).
         assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'next%phone%'").fetchone()[0] == 0
         assert store.data_version() == version + 2
-        # last_login as schema 10 made it, with the config page's logins only.
-        assert table_sql(db, "last_login_by_realm") is None
-        assert [r[1] for r in db.execute("PRAGMA table_info(last_login)")] == ["userid", "at", "address"]
-        assert table_sql(db, "last_login") == " ".join(_statements(MIGRATIONS[9])[0].rstrip(";").split())
-        assert [tuple(r) for r in db.execute("SELECT userid, at, address FROM last_login")] == [
-            ("gbernard", "2026-11-24T08:00:00+00:00", "192.0.2.7")]
-        assert sorted(u for u, _count, _at in store.login_failures(0)) == ["dlee", "gbernard"]
-        # Logins are recorded as before 11.
-        assert store.record_login("GBernard", "2026-11-25T08:00:00+00:00", "192.0.2.10") == (
-            "2026-11-24T08:00:00+00:00", "192.0.2.7")
-        assert store.record_login("dlee", "2026-11-25T09:00:00+00:00", "192.0.2.11") is None  # its portal login went
-        assert store.record_login("dlee", "2026-11-25T10:00:00+00:00", "?") == (
-            "2026-11-25T09:00:00+00:00", "192.0.2.11")
+        # 20: the logins are cisco-apps'.
+        assert table_sql(db, "last_login_by_realm") is None and table_sql(db, "last_login") is None
     finally:
         store.close()
     fresh, upgraded = Store(tmp_path / "new.db"), sqlite3.connect(path)  # a new database: through 11 and 12 too
     try:
-        assert table_sql(fresh._db, "last_login") == table_sql(upgraded, "last_login")
-        assert fresh.record_login("gbernard", AT, "192.0.2.7") is None
+        schema = "SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name"
+        assert [tuple(r) for r in fresh._db.execute(schema)] == list(upgraded.execute(schema))
     finally:
         fresh.close()
         upgraded.close()
 
 
-def test_schema_10_upgrades_to_13_keeping_the_config_pages_logins(tmp_path):
-    """An install at schema 10 (before the portal) goes through 11, 12 and 13: its last logins, all the
-    config page's, are kept as they were, in schema 10's table again."""
+def test_schema_10_upgrades_without_the_logins_of_the_config_page(tmp_path):
+    """An install at schema 10 (before the portal) goes through 11, 12 and 13, which move its last logins
+    from table to table; they go at last (20): the login is cisco-apps'."""
     path = tmp_path / "head.db"
     db = sqlite3.connect(path)
     replay(db, 10)
@@ -273,17 +262,9 @@ def test_schema_10_upgrades_to_13_keeping_the_config_pages_logins(tmp_path):
     store = Store(path)
     try:
         db = store._db
-        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         assert table_sql(db, "last_login_by_realm") is None
-        assert table_sql(db, "last_login") == " ".join(_statements(MIGRATIONS[9])[0].rstrip(";").split())
-        assert sorted(tuple(r) for r in db.execute("SELECT userid, at, address FROM last_login")) == [
-            ("dlee", "2026-11-20T09:00:00+00:00", "192.0.2.8"),
-            ("gbernard", "2026-11-20T08:00:00+00:00", "192.0.2.7"),
-        ]
-        assert store.record_login("GBernard", "2026-11-21T09:00:00+00:00", "192.0.2.9") == (
-            "2026-11-20T08:00:00+00:00", "192.0.2.7")
-        assert store.record_login("gbernard", "2026-11-22T09:00:00+00:00", "?") == (
-            "2026-11-21T09:00:00+00:00", "192.0.2.9")
+        assert table_sql(db, "last_login") is None
     finally:
         store.close()
 
@@ -353,7 +334,7 @@ def test_schema_12_upgrades_to_13_deleting_the_personal_directories_only(tmp_pat
     store = Store(path)
     try:
         db = store._db
-        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         # The personal directory, its sources, their contacts and its users are gone.
         assert PERSONAL not in store.labels() and store.sources(PERSONAL) == []
         assert rows(db, f"SELECT COUNT(*) FROM contact WHERE source_id IN ({ids[0]}, {ids[1]})") == [(0,)]
@@ -469,29 +450,56 @@ def schema_14(path):
     db.execute("INSERT INTO directory (number, label, updated_at) VALUES ('+33140000101', 'Bureau', ?)", (AT,))
     db.execute("INSERT INTO source (number, kind, label, created_at, position) VALUES ('+33140000101', 'csv', "
                "'clients.csv', ?, 1)", (AT,))
-    db.execute("INSERT INTO setting (key, value, set_at) VALUES ('web.timezone', '\"Europe/Paris\"', ?)", (AT,))
+    db.execute("INSERT INTO setting (key, value, set_at) VALUES ('phones.language', '\"fr\"', ?)", (AT,))
     version = db.execute("SELECT value FROM meta WHERE key = 'data_version'").fetchone()[0]
     db.commit()
     db.close()
     return version
 
 
-def test_schema_18_upgrades_to_19_deleting_the_login_domain_only(tmp_path):
-    """The Login Domain setting is gone: its stored value goes, so that config.py, which
-    refuses a setting the config page may not set, still starts; the other settings stay."""
+def test_schema_18_upgrades_to_20_deleting_what_is_cisco_apps_now(tmp_path):
+    """The Login Domain setting is gone (19); so are Cisco PDM's own CUCM settings, RisPort70 nodes, administrators,
+    time zone, CUCM password, setup codes and logins (20): cisco-apps', shared by the host's applications. config.py refuses
+    a setting the config page may not set, so none may stay. The rest does, a Stalwart password included, and the
+    phones see nothing of it."""
     path = tmp_path / "cisco-pdm.db"
     db = sqlite3.connect(path)
     replay(db, 18)
-    for key, value in (("web.login_domain", '"example.net"'), ("web.timezone", '"Europe/Paris"'),
-                       ("cucm.publisher", '"cucm-pub.example.net"')):
+    gone = {"web.login_domain": '"example.net"', "cucm.publisher": '"cucm-pub.example.net"', "cucm.api_user": '"api"',
+            "cucm.axl_version": '"14.0"', "cucm.ca_pem": '"PEM"', "web.timezone": '"Europe/Paris"',
+            "web.admin_groups": '["G"]', "web.admin_users": '["u"]', "web.admin_refresh_seconds": "60",
+            "cucm.risport_nodes": '["sub.example.net"]'}
+    kept = {"phones.language": '"fr"', "web.phone_base_url": '"http://svc.example.net/pdm"'}
+    for key, value in {**gone, **kept}.items():
         db.execute("INSERT INTO setting (key, value, set_at, set_by) VALUES (?, ?, ?, 'axluser')", (key, value, AT))
+    for name in ("cucm_password", "stalwart_lab"):
+        db.execute("INSERT INTO secret (name, value, set_at, set_by) VALUES (?, 'pw', ?, 'axluser')", (name, AT))
+    version = db.execute("SELECT value FROM meta WHERE key = 'data_version'").fetchone()[0]
     db.commit()
     db.close()
     store = Store(path)
     try:
-        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
-        assert store.settings() == {"web.timezone": "Europe/Paris", "cucm.publisher": "cucm-pub.example.net"}
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
+        assert store.settings() == {k: json.loads(v) for k, v in kept.items()}
         assert set(store.settings()) <= set(config.PAGE_SETTINGS)
+        assert store.secret("cucm_password") is None and store.secret("stalwart_lab") == "pw"
+        tables = {row[0] for row in store._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+        assert not tables & {"setup_code", "login_failure", "last_login"} and "shared" in tables
+        assert store.shared_settings() is None and store.data_version() == version
+        assert store.old_publisher() == "cucm-pub.example.net"  # until cisco-apps gives its own
+        store.keep_shared_settings("its settings")
+        assert store.shared_settings() == "its settings" and store.old_publisher() == ""
+    finally:
+        store.close()
+
+
+def test_what_cisco_apps_last_gave_is_kept_without_waking_the_phones(tmp_path):
+    store = Store(tmp_path / "cisco-pdm.db")
+    try:
+        version = store.data_version()
+        store.keep_shared_settings("one")
+        store.keep_shared_settings("two")
+        assert store.shared_settings() == "two" and store.data_version() == version
     finally:
         store.close()
 
@@ -504,14 +512,14 @@ def test_schema_14_upgrades_to_15_with_the_job_stopped_by_install(tmp_path):
     store = Store(path)
     try:
         db = store._db
-        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         job = store.line_job()
         assert (job.state, job.changed_by, job.reason, job.in_flight, job.last_pass) == (
             LINE_STOPPED, LINE_BY_INSTALL, None, None, None)
         assert abs(job.changed_at - time.time()) < 300 and not store.line_job_started()
         assert rows(db, "SELECT COUNT(*) FROM line_job") == [(1,)]
         assert store.line_writes(0) == [] and store.line_holds() == [] and store.line_tried() == []
-        assert store.labels() == {"+33140000101": "Bureau"} and store.settings() == {"web.timezone": "Europe/Paris"}
+        assert store.labels() == {"+33140000101": "Bureau"} and store.settings() == {"phones.language": "fr"}
         assert [s.label for s in store.sources("+33140000101")] == ["clients.csv"]
         assert store.data_version() == version
         store.start_line_job("gbernard", "inst-a", now=T0)
@@ -547,7 +555,7 @@ def test_schema_15_upgrades_to_16_keeping_the_jobs_state_with_no_run_and_no_pass
     db.close()
     store = Store(path)
     try:
-        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         job = store.line_job()
         assert (job.state, job.changed_by, job.started_at, job.installation, job.heartbeat) == (
             "started", "gbernard", T0, "inst-a", T0 + 60)
@@ -582,7 +590,7 @@ def test_schema_16_upgrades_to_17_keeping_the_run_history_its_rows_with_no_end_t
     db.close()
     store = Store(path)
     try:
-        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         (old,) = store.line_runs()
         assert (old.id, old.kind, old.at, old.ended) == (1, "pass", T0, None)
         assert store.next_line_run_id() == 3
@@ -622,7 +630,7 @@ def test_schema_17_upgrades_to_18_keeping_the_runs_with_no_submit_time(tmp_path)
     db.close()
     store = Store(path)
     try:
-        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         third, second, first = store.line_runs()
         assert [(r.id, r.at, r.ended, r.submitted) for r in (first, second, third)] == [
             (1, T0, T0 + 60, None), (2, T0 + 300, T0 + 330, None), (3, T0 + 630, T0 + 660, None)]

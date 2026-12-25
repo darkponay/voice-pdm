@@ -7,20 +7,22 @@ per number of its lines, filled from the contact sources an admin gives it (CSV
 files, entries typed on the config page, CUCM lines and users, Stalwart
 address books), and additional directories (suppliers, emergency numbers, a
 person's own Stalwart address book...), each a CUCM IP Phone Service of its
-own that CUCM puts on the phones it chooses. Cisco PDM's admins, the CUCM accounts that CUCM's
-access control groups make admins, manage every directory on a config page,
-logging in with their CUCM account. Later, CUCM will also ask the service for
+own that CUCM puts on the phones it chooses. Cisco PDM's admins manage every
+directory on a config page. It is installed on the foundation of cisco-apps, next to the
+other applications, and shares their login and their connection to CUCM: one login page for
+all of them, one menu to go from one to another. Later, CUCM will also ask the service for
 the caller's name on incoming and outgoing calls.
 
 > Status: done: the CUCM layer, the phone directories, the config page
-> (admin-only, with every setting and a setup wizard), additional directories
+> (admin-only, with every setting), additional directories
 > (each its own CUCM service, published from the config page, opened only where
 > CUCM subscribes it), sources typed in or computed from CUCM's lines and users,
 > Stalwart address books as sources, and one CUCM IP Phone Service per line
 > directory (see "Directory sync": written by a job an admin starts on the config
 > page, or from the command line). The directory sync has been tried on a real
 > CUCM, and Stalwart address books on a real Stalwart server. The installer
-> (`deploy/install.sh`) has not been tried on a real server yet.
+> (`deploy/install.sh`) has not been tried on a real server yet, nor version 0.2, which uses
+> the login and the CUCM settings of cisco-apps.
 
 ## How it decides what a phone shows
 
@@ -54,15 +56,16 @@ the caller's name on incoming and outgoing calls.
 Cisco PDM runs on a host set up by cisco-apps, the foundation of the host's Cisco
 applications: it installs every system package they need (Apache and its
 modules, Python, `git`, `sudo`...), the host's two sites and CUCM's images, and
-makes the host's root page, `https://<host>/`, which lists the installed
-applications ("Installed Applications", as CUCM's own root page). Install
+makes the host's login page, `https://<host>/`, which every application shares. Install
 cisco-apps first (https://github.com/darkponay/cisco-apps, its README.md, "Install
-on Debian 13"), at level 3 or later (cisco-apps 0.3.0): Cisco PDM's installer
-stops before any change if it is missing or older, and never installs a system
+on Debian 13"), at level 7 or later (cisco-apps 1.1.0): the shared login, CUCM's settings, and the
+library with the common parts of the pages. Do its setup too (the connection to CUCM, the
+administrators, the time zone): Cisco PDM has none of its own. The CUCM account given there
+must be able to do what Cisco PDM does (see "CUCM setup" below). Cisco PDM's installer
+stops before any change if cisco-apps is missing or older, and never installs a system
 package itself (`git`, to clone Cisco PDM, comes with cisco-apps).
 
-Create Cisco PDM's CUCM account too (see "CUCM setup" below): the setup wizard
-tests it. Then, as root (`su -` or `sudo -i` first if you log in with another
+Then, as root (`su -` or `sudo -i` first if you log in with another
 account), clone Cisco PDM's public repository and run its installer:
 
 ```bash
@@ -78,79 +81,54 @@ it is the one of its bootstrap file (`web.admin_base_url`), and another `--host`
 is refused. Then:
 
 1. creates the system user `cisco-pdm`;
-2. uses its clone, `/opt/cisco-pdm/src`, as it is (run from another copy of the
+2. installs cisco-apps' library (`/opt/cisco-apps/src/client`) and its clone, `/opt/cisco-pdm/src`, as it is (run from another copy of the
    repository, `bash path/to/cisco-pdm/deploy/install.sh`, it copies that copy
-   there instead, owned by root), installs it in `/opt/cisco-pdm/venv`, and
+   there instead, owned by root), in `/opt/cisco-pdm/venv`, and
    links `/usr/local/bin/cisco-pdm`;
 3. creates `/var/lib/cisco-pdm` (mode 700, owned by `cisco-pdm`), the database's
    folder;
 4. writes `/etc/cisco-pdm/config.toml`, the bootstrap file (see "Configuration
    and secrets"), for that host name. One that is already there is never
    overwritten;
-5. installs the systemd unit `cisco-pdm.service`, enables it and (re)starts it;
-6. adds Cisco PDM's two Apache snippets to cisco-apps' sites (see "Service,
+5. writes Cisco PDM's product file, `/etc/cisco-apps.d/cisco-pdm.toml` (`shared_login = true`), and
+   runs `cisco-apps-update`, which opens the login and CUCM's settings to Cisco PDM and lists it in
+   the "Navigation" menu;
+6. installs the systemd unit `cisco-pdm.service`, enables it and (re)starts it;
+7. adds Cisco PDM's two Apache snippets to cisco-apps' sites (see "Service,
    Apache and checks"), written for that host name: `cisco-pdm.conf` to the
    port-80 site's folder (the phones) and `cisco-pdm-ssl.conf` to the HTTPS
    site's (the config page), `/etc/apache2/svc.d/` and `/etc/apache2/svc-ssl.d/`
    for `svc.example.net` (`cisco-apps-update --site` names them), and puts
    `www-data` in the `cisco-pdm` group. A snippet already there that differs
-   from Cisco PDM's is shown, and replaced (kept as `.bak`) only if you say so.
+   from Cisco PDM's is shown, and replaced (kept as `.bak`) unless you say no: the login needs them.
    Apache is restarted (after `apache2ctl configtest`) only if a snippet or
    `www-data`'s groups changed; if Apache refuses Cisco PDM's snippets, they are
    taken back, the replaced ones from their `.bak`, and Apache is not restarted.
    Its modules, sites and certificate are cisco-apps';
-7. writes Cisco PDM's product file, `/etc/cisco-apps.d/cisco-pdm.toml`, and runs
-   `cisco-apps-update`: the host's root page lists Cisco Phone Directories
-   Manager (and CUCM's images still missing are fetched);
-8. prints a one-time setup code and the address of the setup wizard.
+8. checks that the login answers (`cisco-pdm check --login`).
 
-No secret file at any point: CUCM's password and every other setting are set on
+No secret file at any point: CUCM's settings are cisco-apps', every other setting is set on
 the config page. To update Cisco PDM, see "Upgrade an existing install". The
 installer has not been tried on a real server yet: read its `--dry-run` first.
 
-### First setup: the setup wizard
+### First setup
 
-Until CUCM is set up (its address, Cisco PDM's account and its password) and
-Cisco PDM's address for phones is set, the service runs in setup mode: no CUCM read, `/health` says `"ready": false` and
-`"setup_mode": true`, and every page of the config page leads to its setup
-wizard, `https://svc.example.net/pdm/setup`. Open it at exactly
-that address (the one the installer prints): its name must resolve from your
-browser; opened by IP address or by another name, its forms are refused. Type
-the setup code there ("Code"), then:
+Open `https://svc.example.net/`, choose "Cisco Phone Directories Manager" in Navigation and log
+in with a CUCM administrator's account (while cisco-apps is not set up, that page opens its
+setup). Until CUCM is set up there, Cisco PDM reads nothing, tells the phones that the service is
+not available, and `/health` says `"ready": false`; it starts by itself once it is.
 
-1. "CUCM": the publisher, Cisco PDM's AXL account and its password, the AXL
-   version and the CA certificate of CUCM's Tomcat (pasted as PEM, or "Use the Certificate Presented by CUCM" once its SHA-256 fingerprint is compared
-   with CUCM's OS Administration page), tested live: a value that cannot work is
-   not kept;
-2. "Administrators": CUCM access control groups and accounts, read live, with
-   the accounts that will be able to log in (refused if nobody);
-3. "Phones": Cisco PDM's address for phones (`web.phone_base_url`), region,
-   language, dial format, outside prefix, the subscription check...;
-4. "Finish" saves everything at once (nothing is saved before), uses up the
-   code and restarts the service in normal mode: CUCM's admins then log in as
-   usual.
-
-Then run `cisco-pdm check`. The line directories reach the phones once an
-admin starts the directory sync job on "System > Directory Sync Jobs" (see
+Look at **System > Phone Settings**: Cisco PDM's address for phones (`web.phone_base_url`,
+`http://` and the config page's address by default), the country of national numbers, the dial
+format and the outside prefix. Then run `cisco-pdm check`. The line directories reach the phones
+once an admin starts the directory sync job on "System > Directory Sync Jobs" (see
 "Directory sync"): it writes each line number's CUCM IP Phone Service and the
 phones' subscriptions to it.
 
-A setup code works for an hour (`--minutes`), until the setup is done; only the
-last one printed works. Wrong codes are limited per client address (they never
-end the code, so nobody can end your wizard by typing wrong ones). A new one, as the
-`cisco-pdm` user: `sudo -u cisco-pdm cisco-pdm setup-code`. A code also opens the
-wizard on a service that is set up, starting from the current settings: the way
-back in when nobody can log in any more (e.g. CUCM's password was changed). The
-code is printed once, kept only as a digest and never logged. The command says
-on its own standard error that a code was issued, and by whom; the service's log
-(`journalctl -u cisco-pdm`) records each opening of the wizard with a code, and
-the address it came from.
-
 ### Upgrade an existing install
 
-cisco-apps first: this version of Cisco PDM needs its level 3 (cisco-apps 0.3.0 or
-later, which installs the system packages, `git` included, that Cisco PDM's
-installer no longer installs). Upgrade cisco-apps first whenever Cisco PDM needs
+cisco-apps first: this version of Cisco PDM needs its level 7 (cisco-apps 1.1.0 or
+later), with its setup done. Upgrade cisco-apps first whenever Cisco PDM needs
 a higher level of it (its README.md, "Upgrade"), or install it if this host does
 not have it yet (its README.md, "Install on Debian 13"; it takes over the host's
 two Apache sites of an earlier Cisco PDM, see below). Then, as root:
@@ -177,56 +155,50 @@ What it does with what it finds:
 - the systemd unit is replaced by Cisco PDM's; the one it replaces is kept as
   `/etc/systemd/system/cisco-pdm.service.old`. Local changes go in a drop-in:
   `systemctl edit cisco-pdm`;
-- an Apache snippet that differs from Cisco PDM's is shown, and replaced (kept
-  as `.bak`) only if you say so; without a terminal, it is kept as it is. This
-  version's two snippets differ: say yes, unless you changed them yourself. Each
-  now drops a client's `X-Cisco-Pdm-Https` header itself, first
-  (`RequestHeader unset X-Cisco-Pdm-Https early`), and `cisco-pdm-ssl.conf`
-  serves CUCM's images from cisco-apps' folder (`Alias /pdm/static/cucm/`):
-  Cisco PDM no longer reads them from CUCM. Its cookie rule also covers the setup
-  wizard's cookie;
+- an Apache snippet or a product file that differs from Cisco PDM's is shown, and replaced (kept
+  as `.bak`) unless you say no: the login needs this version's;
 - the host's sites, `sites-available/svc.conf` and `svc-ssl.conf` for
   `svc.example.net`, which an earlier Cisco PDM placed, are now cisco-apps':
   its installer shows how they differ from its own, and replaces them if you say
   so. Cisco PDM's installer no longer enables Apache modules or sites, nor
   checks the certificate;
-- it writes Cisco PDM's product file and runs `cisco-apps-update`: the host's
-  root page lists Cisco PDM;
+- it writes Cisco PDM's product file and runs `cisco-apps-update`: "Navigation" lists Cisco PDM;
 - cisco-pdm is restarted; apache2 only if a snippet or `www-data`'s groups
   changed;
 - it links `/usr/local/bin/cisco-pdm`, which `sudo -u cisco-pdm cisco-pdm ...`
   needs (by hand: `ln -s /opt/cisco-pdm/venv/bin/cisco-pdm /usr/local/bin/cisco-pdm`);
-- no setup code once CUCM is set up: `sudo -u cisco-pdm cisco-pdm setup-code`
-  prints one.
+- it checks that the login answers.
+
+From version 0.1, which had a login page and CUCM settings of its own: set up cisco-apps first
+(its wizard); the installer stops, before any change, while it is not. The account set there needs the
+roles listed in "The account (AXL and RisPort70)" below, `Standard SERVICEABILITY Read Only` included:
+without it, the phones wait. The simplest is to give cisco-apps the account Cisco PDM had, `cisco-pdm-api`.
+The database is upgraded when the new version starts: the directories, their
+sources and contacts, the Stalwart servers, the directory sync's state and the other settings
+stay; the CUCM settings, the CUCM account's password, the administrators and the time zone are
+deleted, as cisco-apps has its own; so are the RisPort70 nodes, if any were set (the publisher answers for
+the whole cluster): to set them again, first paste their certificates in cisco-apps' "CUCM Certificate" if
+they are self-signed. If cisco-apps names another publisher than Cisco PDM had, the directory sync
+job is stopped: Start Processing again once you have checked it. That cannot be undone: to be able to go back, copy
+`/var/lib/cisco-pdm` first (`systemctl stop cisco-pdm`, then `cp -a`). In CUCM, the account
+`cisco-pdm-api` and the `Cisco PDM API` access control group are no longer used, unless cisco-apps
+uses that account.
 
 This version reads only the bootstrap settings from `config.toml`
 (`database.path`, `web.listen_socket`, `web.listen_host`, `web.listen_port`,
 `web.trusted_proxies`, `web.admin_base_url`). Every other setting comes from the
-config page only (the database), else it has its default; CUCM's password too
-(no secret file, environment variable or systemd credential is read any more),
-and CUCM's certificate (pasted as PEM: `cucm.ca_file` is no longer read). A page
-setting, `general.secrets_dir`, `cucm.ca_file` or `web.login_domain` still in `config.toml` does not
+config page only (the database), else it has its default, or from cisco-apps (CUCM's address,
+account, password and certificate, the administrators, the time zone). A setting that is no
+longer read there but is still in `config.toml` does not
 stop the service: it is ignored, and `cisco-pdm check`, `cisco-pdm settings` and
 the log name it. Remove it from the file:
 
 - a page setting: set it on the config page first if it is not set there yet;
 - `general.secrets_dir`: also delete that folder, and an older version's
-  `/etc/cisco-pdm/secrets` (never read; the installer names it), once CUCM's
-  password is saved on System > CUCM Settings;
-- `cucm.ca_file`: paste the certificate's PEM into "CUCM Certificate" on System >
-  CUCM Settings. Until then, CUCM connections and config-page logins fail unless
-  a system authority signed CUCM's certificate: paste it in the setup wizard
-  (`sudo -u cisco-pdm cisco-pdm setup-code`, step "CUCM").
+  `/etc/cisco-pdm/secrets` (never read; the installer names it).
 
-This version has no Login Domain (`web.login_domain`, on System > Configuration
-Site Access): admins whose CUCM user ID has a domain (`name@example.net`) now
-type it in full on the login page, as on Cisco Unified CM Administration. The
-upgrade deletes the setting from the database; in `config.toml` it is ignored
-and named: remove it.
-
-If CUCM is set up but Cisco PDM's address for phones (`web.phone_base_url`) is
-set nowhere, the service starts in setup mode: the setup wizard's "Phones" step
-sets it.
+Admins type their CUCM user ID in full on the login page, domain included
+(`name@example.net`), as on Cisco Unified CM Administration.
 
 This version's phone screens follow each phone's User Locale in CUCM (see
 "Phone languages"): `phones.language` is now only the Default Screen Language,
@@ -242,11 +214,7 @@ their four languages). A source the command line adds without `--name` is now
 named "Manual Entries", "CUCM Lines" or "CUCM Users", as on the config page; the
 notes the jobs stored on sources before read as their English sentence.
 
-The config page's address (`https://svc.example.net/pdm/`) opens its login
-page (About once logged in). The copy of CUCM's root page ("Installed
-Applications") is now the host's, `https://svc.example.net/`, made by cisco-apps
-(see "Config page (HTTPS)"). The list of line directories is "Directory > Line
-Directory", `https://svc.example.net/pdm/n/`.
+The list of line directories is "Directory > Line Directory", `https://svc.example.net/pdm/n/`.
 
 This version brings the directory sync (see "Directory sync"): one CUCM IP Phone
 Service per number of a line, written to CUCM by Cisco PDM. The upgrade leaves
@@ -276,7 +244,7 @@ services, or they lose their line directories with the old service.
 ### Uninstall
 
 As root, Cisco PDM's own pieces only, in this order: the service; its snippets
-and its product file, then Apache and the host's root page without them; then its
+and its product file, then Apache and the menu without them; then its
 files and its user:
 
 ```bash
@@ -287,7 +255,7 @@ rm -f /etc/apache2/$site-ssl.d/cisco-pdm-ssl.conf /etc/apache2/$site-ssl.d/cisco
 rm -f /etc/cisco-apps.d/cisco-pdm.toml /etc/cisco-apps.d/cisco-pdm.toml.bak
 gpasswd -d www-data cisco-pdm                    # Apache no longer opens Cisco PDM's socket
 apache2ctl configtest && systemctl restart apache2
-cisco-apps-update                                # the host's root page no longer lists Cisco PDM
+cisco-apps-update                                # "Navigation" no longer lists Cisco PDM
 cp -a /var/lib/cisco-pdm /root/cisco-pdm.saved   # only if the database may be needed again
 chown -R root:root /root/cisco-pdm.saved          # (its user's number may be given to another user)
 rm -f /etc/systemd/system/cisco-pdm.service /etc/systemd/system/cisco-pdm.service.old
@@ -299,7 +267,7 @@ userdel cisco-pdm                                # and its group, cisco-pdm (www
 ```
 
 The database goes with `/var/lib/cisco-pdm`: copy it first, as above, if it may
-be needed again. It holds the passwords set on the config page, so keep the copy
+be needed again. It holds passwords (cisco-apps' CUCM account, the Stalwart servers'), so keep the copy
 as private (`/root` is readable by root only). If `database.path` (in
 `/etc/cisco-pdm/config.toml`) names another folder, copy or delete that database
 by hand.
@@ -308,31 +276,33 @@ Nothing shared is touched: cisco-apps' sites and their folders, the other
 applications' snippets, `/var/www/cisco-apps` and the Debian packages stay (they
 are cisco-apps' and the other applications'). In CUCM, the IP Phone Services
 Cisco PDM wrote (the line directories' and the additional directories') stay, with
-the phones' subscriptions to them, and so do Cisco PDM's API account and its
-access control group, `Cisco PDM API` (see "CUCM setup"): delete them there if nothing uses them any more (Device > Device
+the phones' subscriptions to them, and so does the CUCM account, which is
+cisco-apps': delete the services there if nothing uses them any more (Device > Device
 Settings > Phone Services; CUCM restarts the phones subscribed to a service it
 deletes).
 
 ### Service, Apache and checks
 
 ```bash
-journalctl -u cisco-pdm -f        # "setup mode: CUCM is not set up yet" until the setup wizard is done;
-                                  # then wait for "directory index loaded" and no errors
+journalctl -u cisco-pdm -f        # wait for "directory index loaded" and no errors ("CUCM is not set up
+                                  # yet in cisco-apps" until it is)
 ```
 
 Every refused login counts toward the account's lockout, so Cisco PDM is careful
-with them. If CUCM refuses Cisco PDM's own password, Cisco PDM pauses its CUCM
+with them. If CUCM refuses the password cisco-apps gave it, Cisco PDM pauses its CUCM
 reads (`/health` lists them as "paused", `"ready": false`, and the config page
 says when the next try is), then sends one request again every 35 minutes,
 longer than CUCM's 30-minute lockout. So it recovers by itself once a lock ends
 (e.g. after the API account's password was mistyped 5 times on ccmadmin). A
-changed password does not: save the new one on the config page ("System > CUCM Settings"; it is tested before it is saved), then "Restart Cisco PDM to Apply".
+changed password does not: save the new one in cisco-apps (Navigation > Cisco Apps
+Administration, "System > CUCM Settings"; it is tested before it is saved). Cisco PDM takes it, and
+a new certificate, at once; it restarts by itself for another publisher.
 
 After fixing an account in CUCM, run `cisco-pdm check` (the alias below).
 
-Certificates: if the CUCM Tomcat certificate is not signed by a public CA, paste
-its CA (or the self-signed certificate) as PEM on "System > CUCM Settings"
-(or in the setup wizard).
+While cisco-apps does not answer, the config page says so (nobody can log in), and `/health` says
+`"login (cisco-apps)": "does not answer"`. The phones go on: Cisco PDM keeps the last CUCM settings
+it was given in its database.
 
 The service listens on the Unix socket `/run/cisco-pdm/http.sock`
 (`web.listen_socket`). Only members of the `cisco-pdm` group can reach it, so no
@@ -396,19 +366,18 @@ cisco-pdm check
 
 ### Config page (HTTPS)
 
-The config page's address, `web.admin_base_url`
-(`https://svc.example.net/pdm/`), opens its login page, or About once logged in.
-The host's own address, `https://svc.example.net/`, is cisco-apps' root page, a
-copy of CUCM's own `https://<publisher>/`: "Installed Applications", with
-"Cisco Phone Directories Manager" (the config page: its login page, or About once
-logged in), and Cisco PDM's notice in its Notice box (cisco-apps' preset for
-Cisco PDM; the installer writes Cisco PDM's product file).
+The config page's address, `web.admin_base_url` (`https://svc.example.net/pdm/`), opens
+Cisco PDM's About page, through the host's login page (`https://svc.example.net/`,
+cisco-apps') when nobody is logged in. That login is the one of every application of
+the host: "Navigation" goes from one to another, and Logout ends it everywhere. Who may log
+in, how CUCM checks the passwords and how long a session lasts: cisco-apps' README.md.
+Cisco PDM asks cisco-apps at each page, on a socket only its system user can reach, and never
+sees an admin's password.
 
-Only Cisco PDM's admins use the config page, and every admin manages every
+Only the host's admins use the config page, and every admin manages every
 directory: each line's directory (its name on the phone, its sources, a contact
-preview), the additional directories (Find and List, "Add New", the same
-configuration page with "Delete" for the whole directory), and the read-only
-"System > Administrators" page. Ordinary users never log in.
+preview) and the additional directories (Find and List, "Add New", the same
+configuration page with "Delete" for the whole directory). Ordinary users never log in.
 
 A directory's page is laid out as CUCM's Phone Configuration: on the left,
 "Association" lists the directory's own parts, its sources ("Source [1] -
@@ -501,54 +470,10 @@ admin deletes it ("Delete" on its page, after a confirmation); a directory a
 line still carries cannot be deleted, only emptied of its sources. If the
 device profiles' lines cannot be read, nothing can be deleted ("To Check").
 
-Who is an admin is CUCM's decision. Cisco PDM reads from CUCM, every
-`web.admin_refresh_seconds` (60, at most 300) and with its own AXL account, the
-members of the access control groups in `web.admin_groups` ("Standard CCM
-Super Users" by default), application users and active end users, plus the
-accounts listed in `web.admin_users` (all three on "System > Configuration Site Access"). It keeps no list of its own: someone
-removed from the group in CUCM loses access at their next click after the next
-read. If the list cannot be read for 15 minutes, nobody is let in (and open
-sessions get "The rights cannot be checked" until CUCM answers).
-`cisco-pdm admins` shows the list, how each password will be checked, and
-warns about a group CUCM does not have.
-
-Admins log in with the account they use on Cisco Unified CM Administration.
-Cisco PDM never checks a password itself, and sends it to CUCM only for an
-account in the admin list, exactly once:
-- an application user (e.g. `axladmin`): one AXL `getCCMVersion` request made
-  with that account; CUCM answers only if the password is right and the
-  account has an AXL role, which "Standard CCM Super Users" has;
-- an end user (synced from LDAP): User Data Services, the same check as a
-  Jabber login; CUCM checks the password against AD, and the account needs
-  the role "Standard CCM End Users".
-
-Every admin types the full CUCM user ID, as on Cisco Unified CM
-Administration: no domain is added to a name typed without `@`.
-
-A wrong password, an account that is not an admin and a missing role get the
-same answer, never sooner than 1.5 seconds, so the page does not tell who is an
-admin. Passwords are never stored or logged. `cisco-pdm admins test USERID`
-runs the same check from the command line. Sessions end after 30 minutes idle,
-8 hours at most, or when the service restarts. As in CUCM, a box warns 5 minutes
-before the idle end ("Your Session is about to expire."); unlike CUCM's, its
-"Continue" really extends the session. It is the pages' only script
-(`/ui/static/idle.js`, allowed by its exact address in the Content-Security-Policy);
-the login page then says the session has expired.
-
-Failed logins are counted per account and per client address, as CUCM (Default
-Credential Policy: 5 failures within 30 minutes lock the account) and AD count
-them: after 3 failures for an account (10 for one address), Cisco PDM stops
-trying it until 30 minutes have passed without a failure, so it alone cannot
-lock an account. For Cisco PDM's own CUCM account (`cucm.api_user`, here
-`axladmin`, which is also an admin), the limit is 2. If CUCM ever refuses
-Cisco PDM's own password (the account locked by mistyped passwords elsewhere),
-Cisco PDM pauses its CUCM reads, says on every page when it will try again, and
-tries one request every 35 minutes, longer than CUCM's lockout, so it recovers
-by itself once the lock ends (a changed password must be saved on "System > CUCM Settings", see above). While it cannot read CUCM for more than 15 minutes,
-nobody can log in. The failures CUCM saw (an admin account whose password was
-sent) are also kept in the database, so restarting Cisco PDM does not give any
-account more tries (the count per address starts again); a name only typed is never stored (it may be a password
-typed in the wrong field), and a successful login ends the count.
+If CUCM ever refuses the password of the account cisco-apps gives (locked by mistyped passwords
+elsewhere, for example), Cisco PDM pauses its CUCM reads, says on every page when it will try
+again, and tries one request every 35 minutes, longer than CUCM's lockout, so it recovers by
+itself once the lock ends (a changed password must be saved in cisco-apps, see above).
 
 Every import is logged with the numbers it added and removed (additional
 directories), and premium-rate numbers (e.g. 089x) are pointed out: many phones
@@ -556,13 +481,12 @@ may dial what an additional directory holds. Blocking such numbers in the phones
 calling search space is the real protection.
 
 The pages look and work like CUCM's own administration pages: header with the
-"Navigation" menu (which also leads to Cisco Unified CM Administration), menu
+"Navigation" menu (the host's applications, and Cisco Unified CM Administration), menu
 bar, title bar with "Related Links", toolbar, Status box, Find and List with its
 search row, and a configuration page laid out like Phone Configuration
 ("Association", then the directory's settings). As in CUCM, the top of the page
 stays and only the content below the toolbar scrolls. The menus are CUCM's:
-System (Administrators, Stalwart Servers, the three settings pages and Directory
-Sync Jobs, see "Directory sync"), Directory
+System (Stalwart Servers, CUCM Refresh Settings, Phone Settings and Directory Sync Jobs, see "Directory sync"), Directory
 (Line and Additional Directory, each opening its Find and List, where "Add New" is;
 and Stalwart Address Book, an information page) and Help (Contents, This Page, About). A login
 lands on About (`/ui/about`), laid out as CUCM's home page (its band with the
@@ -584,40 +508,35 @@ missing (no publisher set in cisco-apps, CUCM out of reach): the pages then
 show the same colours without them. `cisco-apps-update` fetches the missing
 ones (Cisco PDM's installer runs it), `cisco-apps-update --images` all of them
 again (e.g. after a CUCM upgrade).
-Times on the pages are shown in `web.timezone` (e.g. `"Europe/Paris"`; empty =
-the server's time zone, often UTC on a container; set on "System > Configuration Site Access").
+Times on the pages are shown in the time zone set in cisco-apps. The pages' only script, the
+inactivity box's, is cisco-apps' library's too.
 
 The HTTPS site is cisco-apps' `svc-ssl`, with Debian's self-signed certificate
 until a real one; Cisco PDM's part of it is its snippet, `cisco-pdm-ssl.conf`
-(see "Service, Apache and checks"). The site's other applications share its host
-name: Cisco PDM's session cookies are kept from their paths (the snippet's
-cookie rule).
+(see "Service, Apache and checks"). Cisco PDM shares the origin
+`https://svc.example.net` with the other applications: a form's token is worth nothing in another one,
+and each has its own HTTPS marker and path. Its snippet asks Apache for the shared login's cookie
+(`cisco_apps_login`), which the applications that do not ask for it never get.
 
 `web.admin_base_url`, the config page's address, is in the bootstrap file (the
-installer writes it). `cisco-pdm check` also tests UDS. On plain HTTP, `/pdm/` (but not the
+installer writes it). On plain HTTP, `/pdm/` (but not the
 phone paths) redirects to HTTPS. The self-signed certificate makes browsers
 warn: replace it with one signed by a CA the users' browsers trust (cisco-apps'
 README.md).
 
 ## CUCM setup
 
-### API user (AXL and RisPort70)
+### The account (AXL and RisPort70)
 
-1. **User Management > User Settings > Access Control Group > Add New**: name
-   `Cisco PDM API`, then **Assign Role to Group**:
-   `Standard AXL API Users`, `Standard AXL Read Only API Access`,
-   `Standard CCM Admin Users`, `Standard SERVICEABILITY Read Only`.
-2. **User Management > Application User > Add New**: user ID `cisco-pdm-api`,
-   a strong password, member of `Cisco PDM API`.
-3. **Cisco Unified Serviceability > Tools > Service Activation**: **Cisco AXL
-   Web Service** active on the publisher; **SOAP - Real-Time Service APIs**
-   running.
+Cisco PDM reads and writes CUCM with the account set in cisco-apps ("System > CUCM Settings"; its
+README.md says how to create it and which roles it needs). For Cisco PDM, its access control
+group needs `Standard AXL API Access` (AXL, read and write), `Standard CCM Admin Users` and
+`Standard SERVICEABILITY Read Only` (RisPort70). In **Cisco Unified Serviceability > Tools >
+Service Activation**, **Cisco AXL Web Service** must be active on the publisher, and **SOAP -
+Real-Time Service APIs** running.
 
-If `cisco-pdm check` reports that the SQL query is refused, replace
-`Standard AXL Read Only API Access` with `Standard AXL API Access`.
-
-Cisco PDM writes to CUCM in two places, so it needs `Standard AXL API Access`
-(read/write); with the read-only role, CUCM refuses the writes:
+Cisco PDM writes to CUCM in two places, so the read-only role
+(`Standard AXL Read Only API Access`) is not enough, CUCM would refuse the writes:
 - publishing additional directories from the config page ("Publish to CUCM"):
   the additional directory's own IP Phone Service, created, updated or deleted
   by an admin's click, after a confirmation, and logged (the page says when CUCM
@@ -971,23 +890,20 @@ Every Cisco PDM admin may use them. No page has a script.
   until it is back, 3 minutes at most), then the pass ends (Stop Requested). Start
   Processing is refused until it has ended.
 
-Start Processing is refused, each with its text, while Cisco PDM is in setup
-mode ("Cisco PDM is not set up yet (setup mode): the job was not started"),
-without AXL or RisPort ("Cisco PDM has no AXL or RisPort access to CUCM: the job
-was not started"), without a "Cisco PDM Address for Phones" ("web.phone_base_url
+Start Processing is refused, each with its text, without AXL or RisPort ("CUCM is not set up yet in Cisco Apps Administration: the
+job was not started"), without a "Cisco PDM Address for Phones" ("web.phone_base_url
 is not set: the phones would not reach Cisco PDM. The job was not started"),
-while CUCM refuses Cisco PDM's password ("CUCM refused Cisco PDM's password: fix
-it on CUCM Settings and restart Cisco PDM first"), while a pass is still ending
+while CUCM refuses Cisco PDM's password ("CUCM refused Cisco PDM's password: save the right one in Cisco Apps Administration (System > CUCM Settings) first"), while a pass is
+still ending
 ("the pass in progress ends after SEP…: Start again in a moment"), and while a
 command-line run writes ("a command-line run is writing: the job was not
 started").
 
 Activate Selected runs nothing with no box checked, and is refused,
-each with its text, in the same cases ("Cisco PDM is not set up yet (setup
-mode): no pass was run", "Cisco PDM has no AXL or RisPort access to CUCM: no pass
-was run", "web.phone_base_url is not set: the phones would not reach Cisco PDM.
-No pass was run", "CUCM refused Cisco PDM's password: fix it on CUCM Settings
-and restart Cisco PDM first; no pass was run", "the pass in progress ends after
+each with its text, in the same cases ("CUCM is not set up yet in Cisco Apps Administration: no
+pass was run", "web.phone_base_url is not set: the phones would not reach Cisco PDM.
+No pass was run", "CUCM refused Cisco PDM's password: save the right one in Cisco Apps Administration (System > CUCM Settings) first; no pass was
+run", "the pass in progress ends after
 SEP…: no other pass was run", "a command-line run is writing: no pass was run"),
 and while a brake holds ("the job stopped itself (see why on this page): Start
 Processing once you know why; no pass was run"), while the installation check's
@@ -1171,8 +1087,7 @@ Run them as the `cisco-pdm` user (the alias of "Service, Apache and checks").
   Processing is on the page.
 
 `apply` and `restore` refuse, each with "error: <text>: nothing sent" and exit
-2, a `--confirm` that is not 12 hex characters and setup mode ("setup mode: CUCM
-not set up yet (cisco-pdm setup-code): … set nowhere") at once; then they take
+2, a `--confirm` that is not 12 hex characters and CUCM not set up yet in cisco-apps ("CUCM is not set up yet: …") at once; then they take
 the writers' lock (`line-services.lock`, beside the database), and refuse:
 
 - "the directory sync job's pass is writing, or another command-line run is (its
@@ -1183,9 +1098,9 @@ the writers' lock (`line-services.lock`, beside the database), and refuse:
 - "the local service does not answer /health (is cisco-pdm running?): whether
   CUCM refuses its password, and whether the saved settings are applied, is not
   known";
-- "the service's CUCM jobs are paused or stopped (…): CUCM refused Cisco PDM's
-  password, and one more logon could lock its account; fix it on CUCM Settings
-  and restart Cisco PDM first";
+- "the service's CUCM jobs are paused or stopped (…): CUCM refused its
+  account's password, and one more logon could lock it; save the right one on Cisco Apps
+  Administration (System > CUCM Settings) first";
 - "saved settings not applied yet: Restart Cisco PDM to Apply first" (the
   settings the plan reads, "Cisco PDM Address for Phones", "Device Name
   Prefixes" and "Country of National Numbers", or "Devices Left Out of Directory
@@ -1194,7 +1109,7 @@ the writers' lock (`line-services.lock`, beside the database), and refuse:
 - "cannot read CUCM (…)", and for `restore` a run file that cannot give that
   phone's list (above).
 
-`plan` refuses the same way in setup mode and while CUCM refuses the password
+`plan` refuses the same way while CUCM is not set up and while CUCM refuses the password
 ("…: nothing read"), and only warns for the rest. After CUCM refused the
 password to one of these commands, it says "do not run any cisco-pdm command
 that contacts CUCM for the next 35 minutes": every refused logon counts toward
@@ -1251,7 +1166,7 @@ plan reads as the service started with them (`apply` compares it with the saved
 ones), and `"line services"`: `state` (`"started"` or `"stopped"`; stopped in
 this process counts), `changed (seconds ago)`, `braked` and `reason` (the
 brake's, or the installation check's), `running` (a pass runs now), `runs in
-this service` (false in setup mode, or without AXL, RisPort or a "Cisco PDM
+this service` (false without AXL, RisPort or a "Cisco PDM
 Address for Phones"), `last pass (seconds ago)`, `last pass` (its counts:
 `written`, `added`, `updated`, `removed`, `held`, `removals waiting`, `not
 done`, `maybe done`, `left`) and `next pass (in seconds)`. No user ID, no name.
@@ -1360,29 +1275,28 @@ places:
   page's address or where Cisco PDM listens (then `systemctl restart cisco-pdm`):
   `database.path`, where the service listens (`web.listen_socket`, or `web.listen_host`,
   `web.listen_port` and `web.trusted_proxies`), and `web.admin_base_url`, the
-  config page's own address (every form's origin is checked against it, the
-  setup wizard's first).
+  config page's own address (every form's origin is checked against it).
 - **The config page**, for everything else, kept in the database:
 
   | Page | Settings |
   |---|---|
-  | "System > CUCM Settings" | `cucm.publisher`, `cucm.api_user` and its password, `cucm.axl_version`, `cucm.risport_nodes`, the CA certificate (pasted as PEM: `cucm.ca_pem`), `cucm.device_ownership`, `cucm.inventory_refresh_seconds`, `cucm.registration_refresh_seconds`, `cucm.registration_max_age_seconds` |
+  | "System > CUCM Refresh Settings" | `cucm.inventory_refresh_seconds`, `cucm.registration_refresh_seconds`, `cucm.registration_max_age_seconds`, `cucm.risport_nodes`, `cucm.device_ownership` |
   | "System > Phone Settings" | `web.phone_base_url`, `general.default_region`, `phones.language`, `phones.dial_format`, `phones.outside_prefix`, `phones.check_subscriptions`, `phones.device_prefixes`, `phones.line_sync_minutes` (the directory sync job's interval), `phones.line_writes_per_day` (the directory sync job, see "Directory sync"), `phones.line_services_excluded` (the devices the directory sync never writes), `phones.mra_policy`, `phones.expressway_ips` |
-  | "System > Configuration Site Access" | `web.admin_groups`, `web.admin_users`, `web.timezone`, `web.admin_refresh_seconds` |
   | "System > Stalwart Servers" | the Stalwart servers and Cisco PDM's app password on each |
 
-  The first ones are set with the setup wizard (see "First setup"). Each page
-  shows where each value comes from ("database" or "default"), checks
-  the values as Cisco PDM checks its configuration at start, and tests live what
-  needs it (CUCM's address, account, password and certificate; the admin
-  groups) before saving: a value that cannot work is not saved. Saved settings
-  apply when Cisco PDM restarts ("Restart Cisco PDM to Apply": systemd
-  starts it again, exit status 75); that logs everyone out.
+  Each page shows where each value comes from ("database" or "default") and checks
+  the values as Cisco PDM checks its configuration at start; new RisPort70 nodes are also tested
+  live: servers of this CUCM cluster, as they get the account's password. A value that cannot work is
+  not saved. Saved settings apply when Cisco PDM restarts ("Restart Cisco PDM to Apply": systemd
+  starts it again, exit status 75); nobody is logged out.
+
+The connection to CUCM, the administrators and the time zone are cisco-apps', set once for
+every application (Navigation > Cisco Apps Administration). Cisco PDM keeps the last ones it was
+given, the CUCM account's password included, so that the phones work without cisco-apps.
 
 Each value comes from the config page (the database), else it is Cisco PDM's
 default. `cisco-pdm settings` lists every setting with its value and where it
-comes from, and whether the service would start in setup mode; for CUCM's
-password, only where it comes from.
+comes from.
 
 Passwords (CUCM's, the Stalwart app passwords) are kept in the database as they
 are, not encrypted: Cisco PDM makes the database and its `-wal` and `-shm` files
@@ -1397,14 +1311,12 @@ do: see "Upgrade an existing install".
 ## Commands
 
 ```bash
-cisco-pdm setup-code                    # a one-time code for the config page's setup wizard (printed once,
-                                        # valid 60 min: --minutes; the previous code stops working);
-                                        # --if-needed: only while CUCM is not set up (the installer)
 cisco-pdm settings                      # every setting the config page sets: its value, where it comes
-                                        # from (database, default); CUCM's password: where only
-cisco-pdm check                         # CUCM (AXL, RisPort70), its phone services, the directory
+                                        # from (database, default)
+cisco-pdm check [--login]               # the shared login (cisco-apps; --login: only that), CUCM
+                                        # (AXL, RisPort70), its phone services, the directory
                                         # sync and its job (see "Directory sync"), and the database
-                                        # (in setup mode: says so first, and does not test CUCM); the
+                                        # (1 if the login does not answer or CUCM is not set up); the
                                         # User Locales, e.g. "User Locales   en_US, fr_FR installed;
                                         # Default User Locale fr_FR"
 cisco-pdm device SEP00AA00000001        # a phone: users, lines, numbers, registration
@@ -1415,11 +1327,6 @@ cisco-pdm number "+33 1 99 00 26 27"    # the lines carrying a number
 cisco-pdm report                        # phones without users, lines without a number...
 cisco-pdm catalog [--all]               # what sources generated from CUCM can use: partitions with
                                         # their DNs, LDAP directories with their users (read-only)
-cisco-pdm admins                        # who CUCM makes an admin of the config page, and how
-                                        # each password will be checked (AXL or UDS)
-cisco-pdm admins test axladmin          # check one admin's password with CUCM, once, as the
-                                        # login page will (a wrong one counts toward the lockout:
-                                        # CUCM's policy, or AD's for an LDAP user)
 cisco-pdm directory-sync plan [--number N]... [--device D]... [--all]
                                         # what Cisco PDM would write in CUCM so that each desk phone
                                         # lists the directory of each of its lines (one IP Phone
@@ -1487,6 +1394,7 @@ The running service picks up changes from these commands within 5 seconds.
 
 ```bash
 python3 -m venv .venv
+.venv/bin/pip install -e ../cisco-apps/client   # cisco-apps' library, from its clone
 .venv/bin/pip install -e '.[test]'
 .venv/bin/pytest
 ```

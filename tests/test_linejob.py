@@ -1080,8 +1080,7 @@ def job_config(tmp_path, **phones):
     """The running config the job is given: the planner's settings, and phones.* as given."""
     path = tmp_path / "c.toml"
     path.write_text(f'[database]\npath = "{(tmp_path / "cisco-pdm.db").as_posix()}"\n', encoding="utf-8")
-    cfg = config.load(path, {"cucm.publisher": "cucm.test", "cucm.api_user": "x", "web.phone_base_url": URL,
-                             "general.default_region": "FR"})
+    cfg = config.load(path, {"web.phone_base_url": URL, "general.default_region": "FR"})
     return replace(cfg, phones=replace(cfg.phones, **phones)) if phones else cfg
 
 
@@ -1283,8 +1282,8 @@ def test_a_lock_that_cannot_be_told_free_skips_the_pass_too(make_scene, monkeypa
     assert "pass skipped: cannot tell whether a command-line run is writing (PermissionError)" in caplog.text
 
 
-@pytest.mark.parametrize("change", [{"setup_mode": True}, {"axl": None}, {"ris": None}, {"phone_base_url": ""}])
-def test_a_job_without_cucm_or_a_base_url_or_in_setup_mode_never_runs(make_scene, change):
+@pytest.mark.parametrize("change", [{"axl": None}, {"ris": None}, {"phone_base_url": ""}])
+def test_a_job_without_cucm_or_a_base_url_never_runs(make_scene, change):
     fake, ris = subscribers(1)
     scene = make_scene(fake, ris)
     job = scene.job

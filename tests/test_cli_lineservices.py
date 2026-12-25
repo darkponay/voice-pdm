@@ -12,6 +12,7 @@ import sqlite3
 from contextlib import closing
 
 import pytest
+from ciscoapps_client import Settings
 from starlette.testclient import TestClient
 
 from ciscopdm import cli, store
@@ -23,6 +24,7 @@ from ciscopdm.cucm.services import load_services
 from ciscopdm.filelock import FileLock, is_taken
 from ciscopdm.server import create_app
 from ciscopdm.store import LINE_BY_PDM, LineHold, LinePass, Store
+from tests.conftest import SHARED
 from tests.test_cli import FakeContext, make, run
 from tests.test_lineapply import (
     D1,
@@ -78,7 +80,7 @@ class Scene:
         self.fake, self.ris = fake, ris or FakeRis(FakeClock())
         fake.on_restart = self.ris.restart
         self.health = DEFAULT
-        self.missing = []
+        self.shared = SHARED  # CUCM's settings, as cisco-apps gave them
         with closing(Store(self.cfg.database.path)) as db:
             for number, label in ({X: "Bureau"} if labels is None else labels).items():
                 db.set_label(number, label)
@@ -95,7 +97,7 @@ class Scene:
         ctx.clock, ctx.pause, ctx.wall = self.ris.clock, self.ris.clock.sleep, self.wall
         if self.health is not DEFAULT:
             ctx.health = self.health
-        ctx.cucm_missing = lambda: self.missing
+        ctx._shared = self.shared
         return ctx
 
     def store(self):
@@ -314,8 +316,8 @@ def no_health(scene):
     scene.health = None
 
 
-def setup_mode(scene):
-    scene.missing = ["its password"]
+def no_cucm(scene):
+    scene.shared = Settings()
 
 
 @pytest.mark.parametrize("arrange, refusal", [
@@ -327,12 +329,13 @@ def setup_mode(scene):
                 "with"),
     (no_health, "the local service does not answer /health (is cisco-pdm running?)"),
     (health(**{cli.HEALTH_PAUSED: ["inventory", "services"]}),
-     "the service's CUCM jobs are paused or stopped (inventory, services): CUCM refused Cisco PDM's password"),
-    (health(**{cli.HEALTH_STOPPED: ["admins"]}), "the service's CUCM jobs are paused or stopped (admins)"),
+     "the service's CUCM jobs are paused or stopped (inventory, services): CUCM refused its account's password"),
+    (health(**{cli.HEALTH_STOPPED: ["services"]}), "the service's CUCM jobs are paused or stopped (services)"),
     (health(line_settings="000000000000"), "saved settings not applied yet: Restart Cisco PDM to Apply first: "
                                            "nothing sent"),
     (health(ready=False, line_settings=None), "saved settings not applied yet"),  # an older service: no digest
-    (setup_mode, "setup mode: CUCM not set up yet (cisco-pdm setup-code): its password set nowhere: nothing sent"),
+    (no_cucm, "CUCM is not set up yet: set it on Cisco Apps Administration (System > CUCM Settings); the service then "
+              "gives it to these commands: nothing sent"),
 ])
 def test_apply_refuses_to_start_and_reads_nothing_from_cucm(tmp_path, capsys, arrange, refusal):
     scene = Scene(tmp_path, office())
@@ -435,7 +438,7 @@ def test_plan_works_while_a_pass_holds_the_lock_and_warns_when_health_does_not_a
     health(**{cli.HEALTH_PAUSED: ["inventory"]})(scene)
     scene.fake.posts.clear()
     assert scene.plan() == 2
-    assert "CUCM refused Cisco PDM's password" in capsys.readouterr().err and scene.fake.posts == []
+    assert "CUCM refused its account's password" in capsys.readouterr().err and scene.fake.posts == []
 
 
 def test_the_cli_reads_the_services_own_health_as_it_gives_it(state):  # noqa: F811
@@ -1016,7 +1019,8 @@ def test_restore_of_a_phone_not_back_stops_with_2_and_a_soap_fault_gives_1(tmp_p
     (no_health, "the local service does not answer /health (is cisco-pdm running?)"),
     (health(**{cli.HEALTH_PAUSED: ["inventory"]}), "the service's CUCM jobs are paused or stopped (inventory)"),
     (health(line_settings="000000000000"), "saved settings not applied yet: Restart Cisco PDM to Apply first"),
-    (setup_mode, "setup mode: CUCM not set up yet (cisco-pdm setup-code): its password set nowhere: nothing sent"),
+    (no_cucm, "CUCM is not set up yet: set it on Cisco Apps Administration (System > CUCM Settings); the service then "
+              "gives it to these commands: nothing sent"),
 ])
 def test_restore_refuses_as_apply_does_and_reads_nothing(tmp_path, capsys, arrange, refusal):
     scene, _, path = d1_applied(tmp_path, capsys)
@@ -1245,12 +1249,12 @@ def test_checks_job_line_shows_a_pass_asked_by_activate_selected_while_the_job_i
         assert cli.job_check_line(db, WALL) == f"Directory sync job: Stopped by install at {t(installed)}"
 
 
-def test_check_in_setup_mode_still_gives_the_jobs_line_before_the_database(tmp_path, capsys):
+def test_check_without_cucm_still_gives_the_jobs_line_before_the_database(tmp_path, capsys):
     cfg, ctx = make(tmp_path)
-    ctx.cucm_missing = lambda: ["its password"]
-    assert run(cli.cmd_check, cfg, ctx) == 1
+    ctx.fake.set_cucm(publisher="", api_user="", password="")
+    assert run(cli.cmd_check, cfg, ctx, login=False) == 1
     lines = capsys.readouterr().out.splitlines()
-    at = lines.index("CUCM           not checked (setup mode)")
+    at = lines.index(f"CUCM           not checked: {cli.NO_CUCM}")
     assert lines[at + 1].startswith("Directory sync job: Stopped by install at ") and lines[-1].startswith("Database ")
 
 

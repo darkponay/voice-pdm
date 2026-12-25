@@ -736,7 +736,7 @@ def test_check_lists_the_user_locales_after_the_inventory(tmp_path, capsys, monk
     cfg, ctx = make(tmp_path)
     cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, admin_base_url=""))
     ctx._axl, ctx._ris = CheckAxl(), Ris()
-    assert run(cli.cmd_check, cfg, ctx) == 0
+    assert run(cli.cmd_check, cfg, ctx, login=False) == 0
     lines = capsys.readouterr().out.splitlines()
     at = next(i for i, line in enumerate(lines) if line.startswith("Inventory      "))
     assert lines[at + 1] == "User Locales   en_US, fr_FR installed; Default User Locale fr_FR"

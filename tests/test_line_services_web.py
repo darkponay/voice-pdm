@@ -13,7 +13,7 @@ import html
 import re
 import sqlite3
 import time
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -34,12 +34,10 @@ from tests.test_services import build_services
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
     BASE,
     ORIGIN,
-    SUPER,
     csrf_of,
     login,
     new_form,
     no_inline_script,
-    set_admins,
     web,
 )
 
@@ -170,8 +168,7 @@ def test_the_system_menu_has_line_services_after_phone_settings_its_two_pages_an
         assert words in topic, words
     contents = text(client.get("/ui/help/"))
     system_menu = contents[contents.index("<h3>System Menu</h3>"):contents.index("<h3>Directory Menu</h3>")]
-    assert system_menu.index("Phone Settings") < system_menu.index("Directory Sync Jobs") < system_menu.index(
-        "Configuration Site Access")
+    assert system_menu.index("Phone Settings") < system_menu.index("Directory Sync Jobs")
 
 
 def test_find_and_list_jobs_has_the_job_not_executed_yet_cucms_toolbar_status_box_and_buttons(web):  # noqa: F811
@@ -260,7 +257,7 @@ def test_an_enabled_job_shows_stop_processing_pending_its_next_run_and_no_last_u
 def test_the_pages_need_a_session_an_admin_and_https_and_a_get_changes_nothing(web):  # noqa: F811
     client, state, *_ = web
     for path in (PAGE, NEXT_PAGE):
-        assert client.get(path).headers["location"] == f"{BASE}/login"
+        assert client.get(path).headers["location"] == "https://testserver/?app=cisco-pdm"
         assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
     login(client)
     for path in (PAGE, NEXT_PAGE, f"{PAGE}?select=all"):
@@ -662,19 +659,19 @@ def test_the_actions_refuse_another_origin_a_wrong_csrf_token_and_a_form_used_tw
 
 @pytest.mark.parametrize("action", ["start", "stop", "activate"])
 def test_the_actions_are_for_admins_only(web, action):  # noqa: F811
-    client, state, _, admin = web
+    client, state, fake, admin = web
     runnable(state)
     if action == "stop":
         state.store.start_line_job(ADMIN, "here")
     before = state.store.line_job()
     # Without a session: to the login page, nothing done.
     assert client.post(PAGE, data={"action": action, "job": "1"}, headers=ORIGIN).headers["location"] == (
-        f"{BASE}/login")
+        "https://testserver/?app=cisco-pdm")
     login(client)
     csrf, token = csrf_of(admin), new_form(admin)
-    set_admins(state, end=[])  # no longer an admin in CUCM
+    fake.not_admin.add(ADMIN)  # no longer an administrator of CUCM
     refused = client.post(PAGE, data={"csrf": csrf, "form": token, "action": action, "job": "1"}, headers=ORIGIN)
-    assert refused.headers["location"] == f"{BASE}/login?ended=1"
+    assert refused.headers["location"] == "https://testserver/?app=cisco-pdm&ended=1"
     assert state.store.line_job() == before
     assert state.line_job is None or not (state.line_job.halted or state.line_job.wake.is_set())
 
@@ -682,9 +679,7 @@ def test_the_actions_are_for_admins_only(web, action):  # noqa: F811
 def test_a_user_id_named_as_cisco_pdm_names_itself_is_refused(web):  # noqa: F811
     client, state, _, admin = web
     runnable(state)
-    admin.axl_login.passwords["install"] = "axl-secret"
-    set_admins(state, app=[{"userid": "install", "groupname": SUPER}])
-    assert login(client, "install", "axl-secret").status_code == 303
+    assert login(client, "install", kind="app").status_code == 200
     for action in ("start", "stop", "activate"):
         assert post(client, admin, action=action, job="1").headers["location"] == LOCATION
         assert "Your user ID install is a name Cisco PDM gives itself on this page" in page(client)
@@ -732,7 +727,7 @@ def test_start_processing_is_refused_with_its_reason(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
     post(client, admin, action="start")  # no AXL here
-    assert "Cisco PDM has no AXL or RisPort access to CUCM: the job was not started." in page(client)
+    assert "CUCM is not set up yet in Cisco Apps Administration: the job was not started." in page(client)
     runnable(state)
     job = state.line_services()
     job.running, job.writing = True, "SEP000000000003"
@@ -903,24 +898,15 @@ def test_activate_selected_is_refused_while_a_brake_holds_here_or_a_command_line
     assert state.store.line_job().run_once_at is None and not job.wake.is_set() and job.halted
 
 
-def test_in_setup_mode_both_pages_go_to_the_wizard(tmp_path):
-    from starlette.testclient import TestClient
-
-    from ciscopdm.server import create_app
-    from tests.test_phone import make_state
-    from tests.test_web import make_admin
-
-    state = make_state(tmp_path, socket=True)
-    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
-    state.setup_mode = True
-    client = TestClient(create_app(state, run_jobs=False, admin=make_admin(state)), base_url="https://testserver",
-                        headers={"X-Cisco-Pdm-Https": "1"}, follow_redirects=False)
-    try:
-        for path in (PAGE, NEXT_PAGE):
-            assert client.get(path).headers["location"] == f"{BASE}/setup"
-        assert client.post(PAGE, data={"action": "start"}, headers=ORIGIN).headers["location"] == f"{BASE}/setup"
-    finally:
-        state.store.close()
+def test_both_pages_show_while_cucm_is_not_set_up_and_start_says_why_not(web):  # noqa: F811
+    client, state, _, admin = web
+    state.axl = state.ris = None
+    login(client)
+    for path in (PAGE, NEXT_PAGE):
+        assert client.get(path).status_code == 200
+    post(client, admin, action="start", job="1")
+    assert page_module._sentence(linejob.START_NO_CUCM) in status_box(page(client))
+    assert not state.store.line_job().started
 
 
 # ----- Submit Date Time as CUCM's, the Last User of the job not executed yet, the interval, the long times -----
@@ -930,16 +916,15 @@ def test_the_long_times_are_in_cucms_order_in_24_hour_time_with_the_month_in_eng
     """CUCM's Find and List Jobs writes "30 novembre 2026 17:16:43 CET" (measured): the same order and
     24-hour time, the month in English. A job's page keeps CUCM's "11/30/2026 17:16:43"."""
     client, state, _, admin = web
-    admin._tz = timezone(timedelta(hours=1), "CET")
+    state.shared = dataclasses.replace(state.shared, timezone="Europe/Paris")
     at = datetime(2026, 11, 30, 16, 16, 43, tzinfo=UTC).timestamp()
     assert admin._long_time(at) == "30 November 2026 17:16:43 CET"
     assert admin._short_time(at) == "11/30/2026 17:16:43"
     assert admin._long_time(datetime(2026, 12, 1, 23, 5, 9, tzinfo=UTC).timestamp()) == "2 December 2026 00:05:09 CET"
     assert admin._long_time(datetime(2026, 1, 1, 11, 0, 0, tzinfo=UTC).timestamp()) == "1 January 2026 12:00:00 CET"
     assert admin._long_time(None) == ""
-    admin._tz = timezone(timedelta(hours=2), "CEST")  # CUCM's measured row: "7 mai 2023 17:57:21 CEST"
+    # CUCM's measured row: "7 mai 2023 17:57:21 CEST"
     assert admin._long_time(datetime(2023, 5, 7, 15, 57, 21, tzinfo=UTC).timestamp()) == "7 May 2023 17:57:21 CEST"
-    admin._tz = timezone(timedelta(hours=1), "CET")
     login(client)
     state.store.add_line_run("pass", at, "Success", total=1, ended=at + 10, submitted=at - 600)
     shown = page(client)

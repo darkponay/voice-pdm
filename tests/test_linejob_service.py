@@ -6,6 +6,7 @@ passes, on a fake CUCM and a fake clock, are tests/test_linejob.py's."""
 
 import asyncio
 import dataclasses
+import html
 import json
 import logging
 import sqlite3
@@ -27,7 +28,6 @@ from ciscopdm.cucm.linejob import (
     START_NO_BASE_URL,
     START_NO_CUCM,
     START_PAUSED,
-    START_SETUP,
     health_entry,
     install_problem,
     installation,
@@ -37,11 +37,16 @@ from ciscopdm.cucm.linejob import (
 from ciscopdm.filelock import FileLock, LockTaken
 from ciscopdm.server import create_app
 from ciscopdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LineJob, LinePass
-from tests.test_admin_login import text
 from tests.test_phone import make_state
 from tests.test_web import login, web  # noqa: F401 - pytest fixture
 
 ADMIN = "gbernard"  # an admin's user ID: /health never shows it
+
+
+def text(response):
+    return html.unescape(response.text)
+
+
 REASON = "SEP000000000001 not registered again within 3 minutes: check it before any other run"
 NAME = "Élodie Cœur"  # a directory's label: a person's name
 
@@ -172,8 +177,7 @@ def test_the_job_gets_the_running_config_and_the_services_lock_cache_and_reads(s
     assert job.interval == 600 and job.service_started == state.started_at  # its interval; when the service started
     assert job.write_lock is state.cucm_write_lock and job.registrations is state.registrations
     assert job._load_services == state.load_services and job.cucm_paused == state.cucm_paused
-    assert (job.axl, job.ris, job.store, job.setup_mode, job.runnable) == (state.axl, state.ris, state.store, False,
-                                                                          True)
+    assert (job.axl, job.ris, job.store, job.runnable) == (state.axl, state.ris, state.store, True)
 
 
 def test_a_cucm_job_paused_or_stopped_or_a_refused_password_counts_and_stalwarts_never_do(state):
@@ -250,8 +254,8 @@ def test_an_installation_check_that_cannot_be_stored_stops_the_job_in_this_proce
     assert state.line_brake() == (job.brake_at, job.brake_reason)
 
 
-def test_in_setup_mode_the_job_is_neither_checked_nor_run(state, monkeypatch):
-    state.setup_mode = True
+def test_while_cucm_is_not_set_up_the_job_is_neither_checked_nor_run(state, monkeypatch):
+    state.axl = state.ris = None
     state.store.start_line_job(ADMIN, "another installation")
     ran = []
 
@@ -279,14 +283,13 @@ def no_base_url(s):
 
 
 @pytest.mark.parametrize("arrange, refusal", [
-    pytest.param(lambda s: setattr(s, "setup_mode", True), START_SETUP, id="setup mode"),
     pytest.param(lambda s: setattr(s, "axl", None), START_NO_CUCM, id="no AXL"),
     pytest.param(lambda s: setattr(s, "ris", None), START_NO_CUCM, id="no RisPort"),
     pytest.param(no_base_url, START_NO_BASE_URL, id="no base URL"),
     pytest.param(lambda s: s.jobs.update(services={"paused": True}), START_PAUSED, id="a CUCM job paused"),
     pytest.param(lambda s: setattr(s.axl, "retry_in", 600.0), START_PAUSED, id="a refused password"),
 ])
-def test_start_is_refused_without_cucm_in_setup_mode_or_while_cucm_refuses_the_password(state, arrange, refusal):
+def test_start_is_refused_without_cucm_or_while_cucm_refuses_the_password(state, arrange, refusal):
     arrange(state)
     assert state.line_start_refusal() == refusal
     assert run(state.start_line_job(ADMIN)) == refusal
@@ -446,7 +449,7 @@ def test_line_settings_is_a_digest_of_each_setting_the_planner_reads_as_the_serv
 
 
 def warning_line(state, at, reason):
-    zone = state.cfg.web.timezone
+    zone = state.shared.timezone
     tz = ZoneInfo(zone) if zone else None
     when = datetime.fromtimestamp(at, tz or UTC).astimezone(tz).strftime("%H:%M")
     return (f"Directory sync stopped by Cisco PDM at {when}: {reason}. See System > Directory Sync Jobs (Find and List "

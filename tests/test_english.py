@@ -12,12 +12,11 @@ import sqlite3
 from pathlib import Path
 
 import jinja2
-import pytest
 from jinja2 import nodes
 
 from ciscopdm.plural import plural
 from ciscopdm.store import MIGRATIONS, Store
-from ciscopdm.web.onlinehelp import HELP_DIR, TOPICS
+from ciscopdm.web.onlinehelp import HELP_DIR
 from tests.test_store import replay
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "ciscopdm"
@@ -136,7 +135,7 @@ def test_migration_14_rewrites_the_messages_stored_before_into_their_english_sen
     expected = [sentence for _, sentence in STORED_BEFORE]
     store = Store(path)
     try:
-        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 19
+        assert store._db.execute("PRAGMA user_version").fetchone()[0] == len(MIGRATIONS) == 20
         stored = dict(store._db.execute("SELECT id, message FROM source").fetchall())
         assert [stored[i] for i in ids] == expected  # rewritten in the database
         assert [store.source(i).message for i in ids] == expected

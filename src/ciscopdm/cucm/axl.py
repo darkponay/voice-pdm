@@ -92,17 +92,31 @@ class AxlClient:
         guard: soap.AuthGuard | None = None,
     ) -> None:
         self.url = f"https://{soap.url_host(host)}:8443/axl/"
-        self._guard = guard or soap.AuthGuard()
+        self._retry_delay = retry_delay
+        self._timeout, self._transport = timeout, transport
+        self._lock = asyncio.Lock()
+        self._connect(user, password, version, verify, guard or soap.AuthGuard())
+
+    def _connect(self, user: str, password: str, version: str, verify: ssl.SSLContext | bool,
+                 guard: soap.AuthGuard) -> None:
+        self._guard = guard
         self.version = version
         self._ns = f"http://www.cisco.com/AXL/API/{version}"
-        self._retry_delay = retry_delay
-        self._lock = asyncio.Lock()
         self._http = httpx.AsyncClient(
             auth=httpx.BasicAuth(user, password),
             verify=verify,
-            timeout=timeout,
-            transport=transport,
+            timeout=self._timeout,
+            transport=self._transport,
         )
+
+    async def reconnect(self, user: str, password: str, *, version: str, verify: ssl.SSLContext | bool = True,
+                        guard: soap.AuthGuard | None = None) -> None:
+        """Between two requests, another login, version or certificate of the same CUCM: whoever holds this client
+        goes on with it. `guard`: a new one when the login changed; None keeps what CUCM said of this one."""
+        async with self._lock:
+            old = self._http
+            self._connect(user, password, version, verify, guard or self._guard)
+            await old.aclose()
 
     async def aclose(self) -> None:
         await self._http.aclose()
@@ -136,10 +150,10 @@ class AxlClient:
         again; the error is raised as it came, for the caller to settle with a read.
         There is no back-off to sleep, so `sleep` does not matter then.
         """
-        body = soap.envelope(f"<ns:{operation}>{inner_xml}</ns:{operation}>", {"ns": self._ns})
-        action = f'"CUCM:DB ver={self.version} {operation}"'
         attempts = 3 if resend else 1
         async with self._lock:  # one AXL request at a time
+            body = soap.envelope(f"<ns:{operation}>{inner_xml}</ns:{operation}>", {"ns": self._ns})
+            action = f'"CUCM:DB ver={self.version} {operation}"'
             for attempt in range(1, attempts + 1):
                 try:
                     return await self._guard.post(self._http, self.url, action, body)

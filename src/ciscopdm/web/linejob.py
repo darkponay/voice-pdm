@@ -62,7 +62,8 @@ from ciscopdm.store import LineHold, LineJob, LineRun, LineWrite, Store
 from ciscopdm.web.onlinehelp import MONTHS
 
 if TYPE_CHECKING:
-    from ciscopdm.web.sessions import Session
+    from ciscoapps_client import Session
+
 
 log = logging.getLogger(__name__)
 
@@ -269,7 +270,7 @@ class LineServicesPages:
 
     _line_lock: asyncio.Lock | None = None  # one action at a time (a double submit, two admins)
 
-    # ----- times, as the pages write them (web.timezone) -----
+    # ----- times, as the pages write them (the pages' time zone) -----
 
     def _local_time(self, at: float) -> datetime:
         return datetime.fromtimestamp(at, self._tz or UTC).astimezone(self._tz)

@@ -202,17 +202,14 @@ def test_a_slow_cucm_does_not_hold_the_phone(state, monkeypatch):  # noqa: F811
 
 
 def test_the_directory_page_says_who_may_open_it(tmp_path):
-    from tests.test_web import login, make_admin, set_admins, FakeUds, BASE
-    from ciscopdm.server import create_app
-    from starlette.testclient import TestClient
-    from tests.test_phone import make_state
+    from ciscoapps_client.testing import FakeCiscoApps
 
-    state = make_state(tmp_path, socket=True)
-    state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
-    set_admins(state)
-    admin = make_admin(state, FakeUds())
-    client = TestClient(create_app(state, run_jobs=False, admin=admin), base_url="https://testserver",
-                        headers={"X-Cisco-Pdm-Https": "1"}, follow_redirects=False)
+    from ciscopdm.web.views import AdminViews
+    from tests.test_web import browser, login, web_state
+
+    fake = FakeCiscoApps("cisco-pdm")
+    state = web_state(tmp_path, fake)
+    client = browser(state, AdminViews(state), fake)
     key = shared(state)
     publish(state, key, PHONE)
     login(client)

@@ -1,69 +1,88 @@
-"""The settings pages (System > CUCM Settings, Phone Settings, Configuration Site Access): every
-setting of config.PAGE_SETTINGS with its value and its origin (“database” or “default”), checked
-as at start, CUCM's connection tested live and the admin groups read live before anything is
-saved, only what changed written, “Revert to the Default Value”, a page saved over newer settings
-refused (409), and “Restart Cisco PDM to Apply”. CUCM's password is write-only: every response and
-log record is searched for it."""
+"""The settings pages (System > CUCM Refresh Settings, Phone Settings): every setting of
+config.PAGE_SETTINGS with its value and its origin (“database” or “default”), checked as at start, new
+RisPort70 nodes tested live before anything is saved, only what changed written, “Revert to the Default
+Value”, a page saved over newer settings refused (409), and “Restart Cisco PDM to Apply”, which keeps
+the login. CUCM's settings, the administrators and the time zone are cisco-apps'. Every response and
+log record is searched for CUCM's password."""
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import html
 import logging
 import re
 from types import SimpleNamespace
 
 import pytest
+from ciscoapps_client.testing import FakeCiscoApps
 from starlette.testclient import TestClient
 
 from ciscopdm import cli
 from ciscopdm.config import PAGE_SETTINGS
-from ciscopdm.server import State, create_app
+from ciscopdm.cucm import soap
+from ciscopdm.server import State
 from ciscopdm.store import Store
-from ciscopdm.web import certs, settings
-from ciscopdm.web.sessions import API_USER_FAILURES
-from ciscopdm.web.views import COOKIE, AdminViews
-from tests.test_setup_web import (
-    API_USER,
-    BASE,
-    CA,
-    LEAF,
-    LEAF_SHA256,
-    ORIGIN,
-    OTHER_PASSWORD,
-    PASSWORD,
-    PUBLISHER,
-    SUPER,
-    FakeCucm,
-    der,
-    status_box,
-    text_of,
-    under_a_field,
-    words,
-)
-from tests.test_web import FakeAxlLogin, FakeUds, set_admins
+from ciscopdm.web import settings
+from ciscopdm.web.views import AdminViews
+from tests.conftest import SHARED
+from tests.test_web import BASE, LOGIN, ORIGIN, browser, login
 
 OLD = "2026-01-01T00:00:00+00:00"  # "a while ago": before the service started
 
 
-class RowsAxl:
-    """The service's own AXL client as the admin reads use it (FakeCucm's rows, by group)."""
+ADDRESSES = settings.addresses  # the real one: the pages' tests ask no DNS server
 
-    def __init__(self, cucm: FakeCucm):
-        self.cucm = cucm
-        self.queries = []
 
-    async def sql_all(self, query, page_size=2000, *, key=None):
-        self.queries.append(query)
-        return self.cucm.rows_for(query)
+async def no_address(name):
+    return set()
+
+
+class Cucm:
+    """The service's own AXL and RisPort70 clients, as the nodes' test uses them."""
+
+    def __init__(self):
+        self.servers = [{"name": "cucm-pub"}, {"name": "CUCM-SUB1"}, {"name": "192.0.2.12"}]
+        self.requests = []
+        self.fail = None
+
+    async def sql(self, query):
+        self.requests.append(query)
+        if self.fail:
+            raise self.fail
+        return self.servers
+
+    async def probe(self, nodes):
+        self.requests.append(tuple(nodes))
+        if nodes == ["cucm-sub1.example.net"]:
+            return
+        raise soap.CucmError(f"{nodes[0]}: certificate verify failed")
 
     async def aclose(self):
         pass
 
 
-# What the setup wizard saved (with CUCM's password): the other settings have their default.
-SET_UP = {"cucm.publisher": PUBLISHER, "cucm.api_user": API_USER, "phones.language": "fr",
-          "web.phone_base_url": "http://svc.example.test/pdm"}
-SETUP_BY = "setup (192.0.2.1)"
+SET_UP = {"phones.language": "fr", "web.phone_base_url": "http://svc.example.test/pdm"}
+SETUP_BY = "axladmin"
+
+
+def text_of(response):
+    return re.sub(r"\s+", " ", html.unescape(response.text))
+
+
+def words(response):
+    """A page's text as it reads (no tags)."""
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html.unescape(response.text)))
+
+
+def status_box(response):
+    text = text_of(response)
+    start = text.index("<legend>Status</legend>")
+    return text[start:text.index("</fieldset>", start)]
+
+
+def under_a_field(response, message):
+    return re.search(r'<ul class="problems"><li>[^<]*' + re.escape(message), text_of(response)) is not None
 
 
 def config_file(tmp_path):
@@ -86,30 +105,23 @@ def without(*keys):
 
 @pytest.fixture
 def site(tmp_path, monkeypatch, caplog):
-    """Cisco PDM, configured by the setup wizard (its settings and CUCM's password in the
-    database), and gbernard logged in. Every response is kept, and searched for the passwords
-    at the end."""
+    """Cisco PDM, CUCM set up in cisco-apps, some settings saved a while ago, and gbernard logged in. Every
+    response is kept, and searched for CUCM's password at the end."""
     caplog.set_level(logging.DEBUG)
     path = config_file(tmp_path)
     store = Store(tmp_path / "cisco-pdm.db")
-    store.set_settings(SET_UP, by=SETUP_BY, secrets={"cucm_password": PASSWORD})
+    store.set_settings(SET_UP, by=SETUP_BY)
+    store.keep_shared_settings(SHARED.dump())
     with store._write(bump=False) as db:
-        db.execute("UPDATE secret SET set_at = ?", (OLD,))
         db.execute("UPDATE setting SET set_at = ?", (OLD,))
-    cfg = cli.effective_config(path)
-    state = State(cfg, store=store)
-    cucm = FakeCucm().install(monkeypatch)
-    state.axl = RowsAxl(cucm)
-    set_admins(state)
+    fake = FakeCiscoApps("cisco-pdm", password=True)
+    monkeypatch.setattr(settings, "addresses", no_address)
+    cucm = Cucm()
+    state = State(cli.effective_config(path), store=store, apps=fake.client(), axl=cucm, ris=cucm)
     restarts = []
     state.on_restart = lambda: restarts.append(True)
-
-    async def no_wait(seconds):
-        pass
-
-    admin = AdminViews(state, FakeUds(), FakeAxlLogin(), sleep=no_wait)
-    client = TestClient(create_app(state, run_jobs=False, admin=admin), base_url="https://testserver",
-                        headers={"X-Cisco-Pdm-Https": "1", "X-Forwarded-For": "192.0.2.10"}, follow_redirects=False)
+    admin = AdminViews(state)
+    client = browser(state, admin, fake)
     seen = []
     real = client.request
 
@@ -119,18 +131,16 @@ def site(tmp_path, monkeypatch, caplog):
         return response
 
     monkeypatch.setattr(client, "request", request)
-    assert client.post("/ui/login", data={"username": "gbernard", "password": "secret"}, headers=ORIGIN
-                       ).status_code == 303
-    yield SimpleNamespace(client=client, state=state, store=store, admin=admin, cucm=cucm, restarts=restarts,
-                          path=path)
-    assert seen
+    login(client)
+    yield SimpleNamespace(client=client, state=state, store=store, admin=admin, cucm=cucm, restarts=restarts, path=path)
+    assert seen and SHARED.password
     for response in seen:
         shown = response.text + "".join(f"{k}: {v}\n" for k, v in response.headers.items())
-        assert PASSWORD not in shown and OTHER_PASSWORD not in shown, response.request.url
+        assert SHARED.password not in shown, response.request.url
     records = [r for when in ("setup", "call", "teardown") for r in caplog.get_records(when)]
     for record in records:
         logged = record.getMessage() + repr(record.args) + (record.exc_text or "")
-        assert PASSWORD not in logged and OTHER_PASSWORD not in logged, f"a password in a log of {record.name}"
+        assert SHARED.password not in logged, f"a password in a log of {record.name}"
     store.close()
 
 
@@ -172,18 +182,23 @@ def menu_of(text):
 # ----- the menu and the pages ----------------------------------------------------------------------
 
 
-def test_the_system_menu_offers_the_three_settings_pages(site):
+def test_the_system_menu_offers_the_two_settings_pages(site):
     page = site.client.get("/ui/n/").text
     menu = menu_of(page)
     assert len(re.findall(r'class="navbutton"', menu)) == 3  # System, Directory, Help
     system = menu[menu.index(">System<"):]
-    for path, label in (("/settings/cucm", "CUCM Settings"), ("/settings/phones", "Phone Settings"),
-                        ("/settings/access", "Configuration Site Access"), ("/admins", "Administrators"),
+    for path, label in (("/settings/cucm", "CUCM Refresh Settings"), ("/settings/phones", "Phone Settings"),
                         ("/stalwart/servers", "Stalwart Servers")):
         assert f'<a href="{BASE}{path}">{label}</a>' in system, label
-    for target, path in (("settings_cucm", "/settings/cucm"), ("settings_phones", "/settings/phones"),
-                         ("settings_access", "/settings/access")):
-        assert site.client.get(f"/ui/go?to={target}").headers["location"] == BASE + path
+
+
+def test_what_cisco_apps_sets_has_no_page_here(site):
+    """CUCM's address and account, the administrators, the time zone: one page for every application."""
+    for path in ("/ui/settings/access", "/ui/admins", "/ui/setup"):
+        assert site.client.get(path).status_code == 404, path
+    page = site.client.get("/ui/settings/cucm").text
+    assert 'type="password"' not in page and "CUCM Publisher" not in page
+    assert "Cisco Apps Administration" in page  # where they are
 
 
 def test_every_setting_is_on_one_page():
@@ -194,16 +209,13 @@ def test_every_setting_is_on_one_page():
 def test_each_page_shows_its_settings_values_and_origins(site):
     cucm = site.client.get("/ui/settings/cucm")
     text = words(cucm)
-    assert cucm.status_code == 200 and "CUCM Publisher" in text and "RisPort70 Nodes" in text
-    assert f'value="{PUBLISHER}"' in cucm.text
-    assert re.search(r"CUCM Publisher .*?Value: database \(set \S+ \S+ \S+ by setup \(192\.0\.2\.1\)\)", text)
-    assert re.search(r"AXL Version .*?Value: default", text) and 'value="15.0"' in cucm.text
-    assert "Password: set in the database on 2026-01-01" in text and "by setup (192.0.2.1)" in text
-    assert "Settings to Apply" not in text  # nothing saved since the start
-    phones = words(site.client.get("/ui/settings/phones"))
-    assert "Cisco PDM Address for Phones" in phones and "Default Screen Language" in phones
-    access = site.client.get("/ui/settings/access")
-    assert "Administration Groups" in words(access) and SUPER in access.text
+    assert cucm.status_code == 200 and "RisPort70 Nodes" in text and "Settings to Apply" not in text
+    assert re.search(r"RisPort70 Nodes .*?Value: default", text)
+    phones = site.client.get("/ui/settings/phones")
+    text = words(phones)
+    assert 'value="http://svc.example.test/pdm"' in phones.text
+    assert re.search(r"Cisco PDM Address for Phones .*?Value: database \(set \S+ \S+ \S+ by axladmin\)", text)
+    assert "Default Screen Language" in text and "Settings to Apply" not in text  # nothing saved since the start
     site.store.set_settings({"phones.language": "en"}, by="dlee")
     again = site.client.get("/ui/settings/phones")
     text = words(again)
@@ -218,7 +230,7 @@ def test_each_page_shows_its_settings_values_and_origins(site):
 def test_no_value_is_taken_from_the_file(site):
     """The settings come from the database or their default only: no page offers to take
     the file's values, and its old route is gone."""
-    for page in ("cucm", "phones", "access"):
+    for page in ("cucm", "phones"):
         shown = site.client.get(f"/ui/settings/{page}")
         assert "Take Over" not in words(shown) and "from the File" not in words(shown)
         assert site.client.post(f"/ui/settings/{page}/file", data=form_of(shown),
@@ -390,8 +402,6 @@ def test_values_are_checked_as_at_start_with_a_message_under_the_field(site):
         ("phones", {"phones-device-prefixes": "SEP-1"}, "in letters and digits only"),
         ("phones", {"phones-expressway-ips": "10.0.0.1, nope"}, "One IP address per line."),
         ("phones", {"phones-mra-policy": "maybe"}, "Choose one of the values offered."),
-        ("access", {"web-timezone": "Mars/Olympus"}, "An IANA time zone like Europe/Paris"),
-        ("access", {"web-admin-refresh-seconds": "400"}, "A number of seconds from 30 to 300."),
         ("cucm", {"cucm-inventory-refresh-seconds": "10"}, "A number of seconds, 60 at least."),
         ("cucm", {"cucm-registration-max-age-seconds": "100"}, "at least twice"),
         ("cucm", {"cucm-device-ownership": "nobody"}, "Choose one of the values offered."),
@@ -433,18 +443,14 @@ def test_a_page_saved_over_newer_settings_is_refused_with_the_fresh_values(site)
     assert site.store.settings() == {**SET_UP, "phones.outside_prefix": "9", "phones.language": "en"}
 
 
-def test_the_service_must_be_able_to_start_with_what_is_saved(site):
-    response = save(site, "cucm", **{"cucm-publisher": ""})
-    assert response.status_code == 400 and under_a_field(response, "Type the publisher's name (FQDN) or IP address")
-    site.store.set_settings({"web.phone_base_url": "http://other.example.test/pdm"})
-    # Its default is empty: going back to it would leave it empty.
+def test_the_phones_address_goes_back_to_the_config_pages_host(site):
+    """Its default is the host of the config page: a new install needs nothing typed."""
     shown = site.client.get("/ui/settings/phones")
-    assert "Revert to the Default Value (the default: (empty))" in words(shown)
+    assert "Revert to the Default Value (the default: http://testserver/pdm)" in words(shown) or BASE in words(shown)
     reverted = site.client.post("/ui/settings/phones/save", data={**form_of(shown), "revert": "web.phone_base_url"},
                                 headers=ORIGIN)
-    assert reverted.status_code == 400 and "Cisco PDM's address for phones must stay set" in \
-        status_box(reverted)
-    assert site.store.settings() == {**SET_UP, "web.phone_base_url": "http://other.example.test/pdm"}
+    assert reverted.status_code == 303 and site.store.settings() == without("web.phone_base_url")
+    assert cli.effective_config(site.path).web.phone_base_url
 
 
 def test_forms_need_a_session_their_origin_and_their_tokens(site):
@@ -459,174 +465,78 @@ def test_forms_need_a_session_their_origin_and_their_tokens(site):
     assert resent.status_code == 303 and site.store.setting_info()["phones.language"][1] == "gbernard"
     anonymous = TestClient(site.client.app, base_url="https://testserver", headers={"X-Cisco-Pdm-Https": "1"},
                            follow_redirects=False)
-    assert anonymous.get("/ui/settings/cucm").headers["location"] == BASE + "/login"
-    assert anonymous.post("/ui/settings/restart", data={}, headers=ORIGIN).headers["location"] == BASE + "/login"
+    assert anonymous.get("/ui/settings/cucm").headers["location"] == LOGIN
+    assert anonymous.post("/ui/settings/restart", data={}, headers=ORIGIN).headers["location"] == LOGIN
     assert site.restarts == []
 
 
-# ----- “CUCM Settings”: tested live ---------------------------------------------------------
+# ----- “RisPort70 Nodes”: they get CUCM's password, so they are tested before they are saved -------------
 
 
-def test_a_new_cucm_address_needs_the_password_typed_and_is_tested_before_it_is_saved(site):
-    moved = save(site, "cucm", **{"cucm-publisher": "cucm-new.example.test"})
-    assert moved.status_code == 400 and under_a_field(moved, "type the password again")
-    assert site.cucm.requests == []  # the stored password never goes to another host
-    saved = save(site, "cucm", **{"cucm-publisher": "cucm-new.example.test", "password": PASSWORD})
-    assert saved.status_code == 303, status_box(saved)
-    assert [r[:2] for r in site.cucm.requests][:2] == [("axl", "getCCMVersion"), ("ris", "selectCmDeviceExt")]
-    assert {r[3] for r in site.cucm.requests} == {"cucm-new.example.test"}
-    assert any(r[1] == "executeSQLQuery" for r in site.cucm.requests)  # who would be an admin, read with it
-    assert site.store.settings() == {**SET_UP, "cucm.publisher": "cucm-new.example.test"}
-    assert site.store.secret("cucm_password") == PASSWORD and site.store.secret_info("cucm_password")[1] == "gbernard"
-    page = site.client.get("/ui/settings/cucm")
-    box = status_box(page)
-    assert "Settings saved (1)" in box and settings.PASSWORD_SAVED in box
-    assert "2 accounts will be able to log in to the configuration site." in box
-    assert "AXL Account Password" in words(page).split("Saved, not yet applied:")[1]
+def test_only_servers_of_the_cluster_are_nodes():
+    def foreign(*nodes, publisher="cucm-pub.example.net"):
+        return settings.foreign_nodes(nodes, ["cucm-pub", "CUCM-SUB1", "sub2.other.example.net", "192.0.2.12"], publisher)
+
+    assert foreign("cucm-pub.example.net", "cucm-sub1", "Cucm-Sub1.Example.Net", "SUB2.other.example.net", "192.0.2.12") == []
+    assert foreign("cucm-sub1.evil.example", "evil.example.net", "192.0.2.13", "sub2.other.example.net.example.net") == [
+        "cucm-sub1.evil.example", "evil.example.net", "192.0.2.13", "sub2.other.example.net.example.net"]
+    assert foreign("cucm-sub1.example.net", publisher="cucm-pub") == ["cucm-sub1.example.net"]  # no domain known
 
 
-def test_a_refused_password_saves_nothing_and_is_counted(site):
-    for _ in range(API_USER_FAILURES):
-        refused = save(site, "cucm", password=OTHER_PASSWORD)
-        assert refused.status_code == 400 and "CUCM refuses the account cisco-pdm-api or its password" in \
-            status_box(refused)
-        assert under_a_field(refused, "CUCM refuses the account") and "Nothing was saved." in status_box(refused)
-    blocked = save(site, "cucm", password=PASSWORD)
-    assert blocked.status_code == 429 and "Too many refused passwords" in status_box(blocked)
-    assert len(site.cucm.requests) == API_USER_FAILURES
-    assert site.store.secret("cucm_password") == PASSWORD and site.store.secret_info("cucm_password")[1] == \
-        "setup (192.0.2.1)"
-    # The same count as the login page's: the account is also an admin login.
-    assert site.admin.throttle.wait(API_USER, "192.0.2.99", limit=API_USER_FAILURES) > 0
+def test_a_node_may_have_the_name_of_a_server_known_by_its_address(site, monkeypatch):
+    """CUCM's System > Server may hold addresses only, and a node needs its certificate's name."""
+    known = {"cucm-sub1.example.net": {"192.0.2.12"}, "192.0.2.12": {"192.0.2.12"}, "evil.example.org": {"192.0.2.66"}}
+
+    async def addresses(name):
+        return known.get(name, set())
+
+    monkeypatch.setattr(settings, "addresses", addresses)
+    assert asyncio.run(settings.at_other_addresses(
+        ["cucm-sub1.example.net", "evil.example.org", "unknown.example.org"], ["192.0.2.12", "", "cucm-pub"],
+    )) == ["evil.example.org", "unknown.example.org"]
+    site.cucm.servers = [{"name": "192.0.2.10"}, {"name": "192.0.2.12"}]
+    site.state.shared = dataclasses.replace(SHARED, publisher="192.0.2.10")
+    refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net\nevil.example.org"})
+    assert under_a_field(refused, "evil.example.org: not a server of this CUCM cluster")
+    assert site.cucm.requests == [settings.SERVERS_SQL]  # neither node asked
+    assert save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"}).status_code == 303
+    assert site.cucm.requests[1:] == [settings.SERVERS_SQL, ("cucm-sub1.example.net",)]
 
 
-def test_a_new_password_alone_is_tested_and_saved(site):
-    site.cucm.accounts[API_USER] = OTHER_PASSWORD  # changed in CUCM
-    response = save(site, "cucm", password=OTHER_PASSWORD)
-    assert response.status_code == 303, status_box(response)
-    assert site.store.secret("cucm_password") == OTHER_PASSWORD and site.store.settings() == SET_UP
-    assert all(r[3] == PUBLISHER for r in site.cucm.requests)
-    page = site.client.get("/ui/settings/cucm")
-    assert "Saved, not yet applied: AXL Account Password" in words(page)
-    assert "Password: set in the database on" in words(page) and "by gbernard" in words(page)
+def test_the_addresses_of_a_name():
+    assert asyncio.run(ADDRESSES("192.0.2.12")) == {"192.0.2.12"}
+    assert asyncio.run(ADDRESSES("x" * 300)) == set()
 
 
-def test_the_password_is_write_only(site, monkeypatch):
-    page = site.client.get("/ui/settings/cucm")
-    field = re.search(r'<input id="password"[^>]*>', page.text).group(0)
-    assert 'type="password"' in field and "value=" not in field and 'autocomplete="new-password"' in field
-    refused = save(site, "cucm", password=OTHER_PASSWORD, **{"cucm-axl-version": "x"})  # refused for another field
-    assert refused.status_code == 400 and "The password typed was not kept" in text_of(refused)
-    with site.store._write(bump=False) as db:
-        db.execute("DELETE FROM secret")
-    monkeypatch.setenv("CISCO_PDM_CUCM_PASSWORD", PASSWORD)  # what older versions read: never read
-    assert "Password: not set" in words(site.client.get("/ui/settings/cucm"))
-    needed = save(site, "cucm", **{"cucm-axl-version": "14.0"})
-    assert needed.status_code == 400 and under_a_field(needed, settings.PASSWORD_NEEDED)
+def test_a_node_is_tested_then_saved(site):
+    saved = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"})
+    assert saved.status_code == 303 and site.store.settings() == {**SET_UP, "cucm.risport_nodes": ["cucm-sub1.example.net"]}
+    assert site.cucm.requests == [settings.SERVERS_SQL, ("cucm-sub1.example.net",)]
+    site.cucm.requests.clear()  # not changed again: not tested again
+    assert save(site, "cucm", **{"cucm-device-ownership": "owner"}).status_code == 303 and site.cucm.requests == []
 
 
-def test_settings_that_need_no_test_are_saved_without_asking_cucm(site):
-    response = save(site, "cucm", **{"cucm-device-ownership": "owner", "cucm-inventory-refresh-seconds": "900"})
-    assert response.status_code == 303 and site.cucm.requests == []
-    assert site.store.settings() == {**SET_UP, "cucm.device_ownership": "owner", "cucm.inventory_refresh_seconds": 900}
+def test_cucms_password_is_never_sent_to_a_host_that_is_not_in_the_cluster(site):
+    refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net\nevil.example.org"})
+    assert refused.status_code == 400 and under_a_field(refused, "evil.example.org: not a server of this CUCM cluster")
+    assert site.cucm.requests == [settings.SERVERS_SQL]  # neither node asked
+    assert site.store.settings() == SET_UP and "Nothing was saved." in status_box(refused)
 
 
-@pytest.mark.parametrize("fail, field, message", [
-    ({"axl": 403}, "cucm-api-user", "give the account the roles “Standard AXL API Users”"),
-    ({"ris": 403}, "cucm-api-user", "refuses RisPort70"),
-    ({"sql": "fault"}, "cucm-api-user", "refuses its reading of the groups"),
-])
-def test_a_cucm_test_that_fails_saves_nothing(site, fail, field, message):
-    site.cucm.fail = fail
-    response = save(site, "cucm", **{"cucm-axl-version": "14.0"})
-    assert response.status_code == 400 and message in status_box(response) and under_a_field(response, message)
+def test_a_node_that_does_not_answer_is_not_saved(site):
+    refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net\n192.0.2.12"})
+    assert refused.status_code == 400 and under_a_field(refused, "These nodes cannot be used (192.0.2.12: certificate")
+    site.cucm.fail = soap.CucmAuthError("CUCM refused the API user's password: not sent again for 34 minutes")
+    refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"})
+    assert refused.status_code == 400 and "not sent again for 34 minutes" in status_box(refused)
     assert site.store.settings() == SET_UP
 
 
-def test_test_connection_saves_nothing(site):
-    response = save(site, "cucm", action="test", **{"cucm-publisher": "cucm-new.example.test", "password": PASSWORD})
-    assert response.status_code == 200, status_box(response)
-    assert "Connection to CUCM successful" in status_box(response) and "Nothing was saved." in status_box(response)
-    assert "Gabriel Bernard" in response.text  # who could log in, with these settings
-    assert site.store.settings() == SET_UP and site.store.secret_info("cucm_password")[1] == SETUP_BY
-    assert f'value="cucm-new.example.test"' in response.text  # what was typed, to save it now
-
-
-def test_nobody_would_be_an_admin_with_that_cucm(site):
-    site.cucm.app, site.cucm.end = [], []
-    response = save(site, "cucm", **{"cucm-axl-version": "14.0"})
-    assert response.status_code == 400 and settings.NOBODY in status_box(response)
-    assert site.store.settings() == SET_UP
-
-
-def test_the_admin_saving_is_warned_when_that_cucm_would_not_let_them_in(site):
-    site.cucm.end = []  # gbernard is not an admin on that CUCM
-    response = save(site, "cucm", **{"cucm-axl-version": "14.0"})
-    assert response.status_code == 303
-    assert settings.LOCKOUT_AFTER.format(user="gbernard") in status_box(site.client.get("/ui/settings/cucm"))
-    assert site.store.settings() == {**SET_UP, "cucm.axl_version": "14.0"}
-
-
-def test_the_certificate_presented_by_cucm_is_put_in_the_field(site, monkeypatch):
-    async def presented(host, port=8443, timeout=10):
-        assert host == "cucm-sub.example.test"
-        return [certs.describe(der(LEAF)), certs.describe(der(CA))]
-
-    monkeypatch.setattr(certs, "presented_chain", presented)
-    response = save(site, "cucm", action="fetch", **{"cucm-publisher": "cucm-sub.example.test"})
-    assert response.status_code == 200 and LEAF_SHA256 in response.text
-    assert "Compare the SHA-256 fingerprint of the first line below" in status_box(response)
-    assert "it is the only one Cisco PDM trusts" in status_box(response)
-    field = re.search(r'<textarea id="cucm-ca-pem"[^>]*>(.*?)</textarea>', response.text, re.S).group(1)
-    # CUCM's own certificate only (the one compared): not saved, not tested yet
-    assert field.count("BEGIN CERTIFICATE") == 1 and site.store.settings() == SET_UP and site.cucm.requests == []
-    saved = site.client.post("/ui/settings/cucm/save", data={**form_of(response), "password": PASSWORD},
-                             headers=ORIGIN)
-    assert saved.status_code == 303, status_box(saved)
-    assert site.store.settings()["cucm.ca_pem"].count("BEGIN CERTIFICATE") == 1  # CUCM's own certificate only
-    assert site.store.settings()["cucm.publisher"] == "cucm-sub.example.test"
-    verify = site.cucm.built[0][2]["verify"]
-    # CUCM's own certificate is trusted as itself: no CA in the store (the CA it sent is not trusted).
-    assert verify.get_ca_certs() == [] and verify.cert_store_stats()["x509"] == 1
-
-
-# ----- “Configuration Site Access”: the groups read live ------------------------------------
-
-
-def test_admin_groups_are_read_in_cucm_before_they_are_saved(site):
-    nobody = save(site, "access", **{"web-admin-groups": "Empty Group"})
-    assert nobody.status_code == 400 and settings.NOBODY in status_box(nobody)
-    assert "No account: nobody could log in." in text_of(nobody)
-    empty = save(site, "access", **{"web-admin-groups": "", "web-admin-users": ""})
-    assert empty.status_code == 400 and "nobody could log in" in status_box(empty)
-    site.cucm.end.append({"mapid": "3", "userid": "dlee", "displayname": "D. Lee",
-                          "groupname": "Cisco PDM Admins"})
-    both = save(site, "access", **{"web-admin-groups": f"{SUPER}\nCisco PDM Admins"})
-    assert both.status_code == 303
-    assert site.store.settings() == {**SET_UP, "web.admin_groups": [SUPER, "Cisco PDM Admins"]}
-    assert "3 accounts will be able to log in" in status_box(site.client.get("/ui/settings/access"))
-    assert any("'standard ccm super users', 'cisco pdm admins'" in q for q in site.state.axl.queries)  # read as typed
-
-
-def test_an_admin_who_would_lose_access_is_warned_first(site):
-    site.cucm.end.append({"mapid": "3", "userid": "dlee", "displayname": "D. Lee",
-                          "groupname": "Cisco PDM Admins"})
-    warned = save(site, "access", **{"web-admin-groups": "Cisco PDM Admins"})
-    assert warned.status_code == 200 and site.store.settings() == SET_UP
-    assert settings.LOCKOUT.format(user="gbernard") in status_box(warned) and "D. Lee" in warned.text
-    assert 'name="confirm_lockout" value="1"' in warned.text
-    confirmed = site.client.post("/ui/settings/access/save", data=form_of(warned), headers=ORIGIN)
-    assert confirmed.status_code == 303
-    assert site.store.settings() == {**SET_UP, "web.admin_groups": ["Cisco PDM Admins"]}
-
-
-def test_admin_groups_cannot_be_read_without_axl(site):
-    site.state.axl = None
-    response = save(site, "access", **{"web-admin-users": "dlee"})
-    assert response.status_code == 400 and settings.NO_AXL in status_box(response)
-    assert site.store.settings() == SET_UP
-    other = save(site, "access", **{"web-admin-refresh-seconds": "120"})  # no admin change: nothing to read
-    assert other.status_code == 303 and site.store.settings() == {**SET_UP, "web.admin_refresh_seconds": 120}
+def test_nodes_wait_for_cucm_to_be_set_up(site):
+    site.state.axl = site.state.ris = None
+    refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"})
+    assert refused.status_code == 400 and settings.NODES_NO_CUCM in status_box(refused)
+    assert save(site, "cucm", **{"cucm-device-ownership": "owner"}).status_code == 303  # nothing to test
 
 
 # ----- “Restart Cisco PDM to Apply” ------------------------------------------------------
@@ -641,15 +551,15 @@ def restart(t, page):
                          headers=ORIGIN)
 
 
-def test_the_restart_applies_the_settings_and_logs_everyone_out(site, caplog):
+def test_the_restart_applies_the_settings_and_keeps_the_login(site, caplog):
     assert save(site, "phones", **{"phones-language": "en"}).status_code == 303
     response = restart(site, "phones")
     assert response.status_code == 200 and site.restarts == [True]
     text = words(response)
     assert "Cisco PDM is restarting to apply the saved settings" in text
-    assert "Every session is closed, yours too" in text
-    assert f'{COOKIE}=""' in response.headers["set-cookie"]
-    assert site.client.get("/ui/n/").headers["location"] == BASE + "/login"
+    assert "set-cookie" not in response.headers and "Every session is closed" not in text
+    assert f'{BASE}/settings/phones' in response.text  # back to the page, once it runs again
+    assert site.client.get("/ui/n/").status_code == 200  # the login is cisco-apps'
     assert any("gbernard asked for a restart" in r.getMessage() for r in caplog.records)
 
 

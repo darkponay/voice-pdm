@@ -1,5 +1,5 @@
 """CUCM's Find and List pages on every list of the config page (web/findlist.py): header links that
-sort, "Rows per Page" and the pages, the search row (“Administrators” too), and the session's
+sort, "Rows per Page" and the pages, the search row and the session's
 memory of each list's search, sort and rows per page, used again by “Back To Find/List”.
 And CUCM's Status box after an action (web/status.py): “Add successful”, “Update successful”,
 “Delete successful” first, the details after; the toolbar's icons; the required-field note
@@ -16,13 +16,13 @@ import pytest
 from ciscopdm.contacts import Contact
 from ciscopdm.web import findlist
 from tests.conftest import K1
-from tests.test_web import ADMIN_APP, ADMIN_END, BASE, ORIGIN, csrf_of, login, new_form, set_admins, web  # noqa: F401
+from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401
 
 TEMPLATES = Path(__file__).resolve().parents[1] / "src" / "ciscopdm" / "web" / "templates"
 CSS = Path(__file__).resolve().parents[1] / "src" / "ciscopdm" / "web" / "static" / "cisco-pdm.css"
 # Each list, with the column it is first sorted by.
 LISTS = [("/ui/n/", "/n/", "number"), ("/ui/s/", "/s/", "label"),
-         ("/ui/stalwart/servers", "/stalwart/servers", "name"), ("/ui/admins", "/admins", "userid")]
+         ("/ui/stalwart/servers", "/stalwart/servers", "name")]
 
 
 def text(client, path, **params):
@@ -108,53 +108,19 @@ def test_the_line_directories_sort_by_any_column(web):
         assert text(client, "/ui/n/", sort=column).count("sort-asc") == 1
 
 
-def admins_list(count):
-    return ADMIN_END + [{"userid": f"user{i:02}", "displayname": f"User {i:02}", "groupname": "Standard CCM Super Users"}
-                        for i in range(count)]
-
-
 def test_rows_per_page_and_the_pages(web):
     client, state, *_ = web
-    set_admins(state, ADMIN_APP, admins_list(30))  # 32 administrators
     login(client)
-    first = text(client, "/ui/admins")
+    shared(state, *(f"Group {i:02}" for i in range(32)))
+    first = text(client, "/ui/s/")
     assert "(1 - 32 of 32)" in first and "Page 1 of" not in first  # 50 a page
-    page1 = text(client, "/ui/admins", rows="25")
+    page1 = text(client, "/ui/s/", rows="25")
     assert "(1 - 25 of 32)" in page1 and "Page 1 of 2" in page1 and '<option value="25" selected>' in page1
-    assert f'href="{BASE}/admins?rows=25&p=2"' in page1  # the pages keep the rows per page
-    page2 = text(client, "/ui/admins", rows="25", p="2")
+    assert f'href="{BASE}/s/?rows=25&p=2"' in page1  # the pages keep the rows per page
+    page2 = text(client, "/ui/s/", rows="25", p="2")
     assert "(26 - 32 of 32)" in page2 and "Page 2 of 2" in page2 and "Previous Page" in page2
-    assert "(1 - 32 of 32)" in text(client, "/ui/admins", rows="7")  # not one of CUCM's choices: 50
-    assert "(1 - 32 of 32)" in text(client, "/ui/admins", rows="²5")
-
-
-def test_every_list_has_pages(web, monkeypatch):
-    client, state, *_ = web
-    login(client)
-    shared(state, *(f"Répertoire {i:02}" for i in range(30)))
-    page = text(client, "/ui/s/", rows="25")
-    assert "(1 - 25 of 30)" in page and "Page 1 of 2" in page
-    assert "(26 - 30 of 30)" in text(client, "/ui/s/", rows="25", p="2")
-
-
-def test_the_administrators_can_be_searched(web):
-    client, state, *_ = web
-    set_admins(state, ADMIN_APP, admins_list(3))
-    login(client)
-
-    def found(**params):
-        return re.findall(r"<tr class=\"row-(?:even|odd)\">\s*<td>(\w+)", text(client, "/ui/admins", **params))
-
-    assert found() == ["axladmin", "gbernard", "user00", "user01", "user02"]
-    assert found(field="userid", op="begins", q="USER") == ["user00", "user01", "user02"]
-    assert found(field="name", op="contains", q="bernard") == ["gbernard"]
-    assert found(field="name", op="empty") == ["axladmin"]  # an application user has no name
-    assert found(field="group", op="contains", q="super") == ["axladmin", "gbernard", "user00", "user01", "user02"]
-    assert found(field="group", op="contains", q="web.admin_users") == []
-    assert found(sort="userid", dir="desc") == ["user02", "user01", "user00", "gbernard", "axladmin"]
-    none = text(client, "/ui/admins", q="zzz")
-    assert "No administrator matches the search." in none
-    assert "5 administrators" in none or "5 administrator" in none  # the status still counts the whole list
+    assert "(1 - 32 of 32)" in text(client, "/ui/s/", rows="7")  # not one of CUCM's choices: 50
+    assert "(1 - 32 of 32)" in text(client, "/ui/s/", rows="²5")
 
 
 # ----- the session keeps each list's search, sort and rows per page -------------------------
@@ -296,5 +262,5 @@ def test_the_required_note_only_where_a_field_is_required(web):
     shared(state, "Fournisseurs")
     assert note in text(client, f"/ui/s/{K1}")  # its name is required
     assert note not in text(client, "/ui/n/33140000101")  # a line directory's name is not
-    assert note in text(client, "/ui/settings/phones") and note in text(client, "/ui/settings/cucm")
-    assert note not in text(client, "/ui/settings/access")  # no field required there
+    assert note in text(client, "/ui/settings/phones")
+    assert note not in text(client, "/ui/settings/cucm")  # no field required there

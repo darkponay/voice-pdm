@@ -17,6 +17,7 @@ from ciscopdm.phone.texts import TEXTS
 from ciscopdm.phone.views import EXPIRED
 from ciscopdm.server import State, create_app
 from ciscopdm.store import Store
+from tests.conftest import SHARED
 from tests.test_access import INV
 from tests.test_cli import EXAMPLE_SETTINGS
 
@@ -57,14 +58,16 @@ def index(dial_format="e164"):
     )
 
 
-def make_state(tmp_path, socket=False):
+def make_state(tmp_path, socket=False, **more):
     """The test inventories have no User Locales: their phones show the Default Screen
     Language, French here, so that the tests written before keep checking today's French
     screens (tests/test_phone_language.py tries the User Locales)."""
     cfg = config.load(EXAMPLE, EXAMPLE_SETTINGS)
     cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, listen_socket="/run/cisco-pdm/http.sock" if socket else ""),
                               phones=dataclasses.replace(cfg.phones, language="fr"))
-    s = State(cfg, store=Store(tmp_path / "db"), registrations=FakeRegistrations())
+    store = Store(tmp_path / "db")
+    store.keep_shared_settings(SHARED.dump())  # as cisco-apps gave them last time
+    s = State(cfg, store=store, registrations=FakeRegistrations(), **more)
     s.inventory = INV
     s.registrations_loaded = True
     s.index = index()

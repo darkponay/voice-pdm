@@ -21,7 +21,16 @@ from ciscopdm.stalwart.sync import book_settings
 from ciscopdm.web import views
 from tests.test_stalwart_web import SECRETS, Axl, accounts, follow_servers, menu_of, page, post
 from tests.test_stalwart import PASSWORD, URL, USER, FakeStalwart
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, no_inline_script, web  # noqa: F401 - pytest fixture
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    LOGIN,
+    ORIGIN,
+    csrf_of,
+    login,
+    new_form,
+    no_inline_script,
+    web,
+)
 
 SERVER = StalwartConfig("lab", URL, USER)
 OTHER = "app_" + "b" * 36  # another app password (Stalwart's alphabet)
@@ -126,7 +135,7 @@ def test_the_system_menu_always_offers_the_stalwart_servers(bare):
     t = bare
     text = page(t.client, "/ui/n/")[1]
     menu = menu_of(text)
-    assert f'<a href="{BASE}/admins">Administrators</a>' in menu
+    assert "Administrators" not in menu  # cisco-apps'
     assert f'<a href="{BASE}/stalwart/servers">Stalwart Servers</a>' in menu
     assert menu.index(">System<") < menu.index("Stalwart Servers") and "Stalwart Address Book" not in menu
     status, text = page(t.client, "/ui/stalwart/servers")
@@ -141,7 +150,7 @@ def test_the_server_pages_are_for_admins_over_https_only(web):  # noqa: F811
     client, *_ = web
     for path in ("/ui/stalwart/servers", "/ui/stalwart/servers/new", PAGE):
         response = client.get(path)
-        assert response.status_code == 303 and response.headers["location"] == f"{BASE}/login", path
+        assert response.status_code == 303 and response.headers["location"] == LOGIN, path
         assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
     assert client.post("/ui/stalwart/servers/new", data=fields(), headers=ORIGIN).status_code == 303  # to the login
 

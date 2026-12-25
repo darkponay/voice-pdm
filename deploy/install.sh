@@ -3,12 +3,13 @@
 #
 #   bash deploy/install.sh [--dry-run] [--host svc.example.net] [--repo URL]
 #
-# cisco-apps comes first, at level 3 (its README.md, "Install on Debian 13"): it installs every system
+# cisco-apps comes first, at level 7 (its README.md, "Install on Debian 13"): it installs every system
 # package (Apache, its modules, Python, git...), the host's two sites, CUCM's images and the host's
-# root page, https://<host>/. This script checks it (cisco-apps-update --require), then adds only
-# Cisco PDM's own pieces: its system user, its code and service, its bootstrap file, its two Apache
-# snippets in the folders of cisco-apps' sites, and its product file (the root page then lists Cisco
-# PDM). It installs no Debian package.
+# login page, https://<host>/, which every application shares, with CUCM's settings. This script checks
+# it (cisco-apps-update --require), then adds only Cisco PDM's own pieces: its system user, its code and
+# service, its bootstrap file, its two Apache snippets in the folders of cisco-apps' sites, and its
+# product file (Cisco PDM then uses the shared login, and "Navigation" lists it). It installs no Debian
+# package.
 #
 # Run it from its clone, /opt/cisco-pdm/src (git clone https://github.com/darkponay/cisco-pdm.git
 # /opt/cisco-pdm/src). From another copy of the repository, it copies that copy there; run alone, it
@@ -21,13 +22,12 @@
 #   - the systemd unit is replaced by Cisco PDM's (the one it replaces is kept as
 #     cisco-pdm.service.old; local changes go in "systemctl edit cisco-pdm");
 #   - an Apache snippet or the product file that differs from Cisco PDM's is shown, and replaced
-#     (kept as .bak) only if you say so; without a terminal, it is kept;
+#     (kept as .bak) unless you say no: the shared login needs them;
 #   - cisco-pdm is restarted, apache2 only if Cisco PDM's snippets or www-data's groups changed;
-#   - a setup code is printed only while CUCM is not set up.
+#   - "cisco-pdm check --login" tells, at the end, whether the shared login answers.
 #
-# No secret file at any point: CUCM's address, Cisco PDM's account and its password, and every
-# other setting are set on the config page, the first time with its setup wizard, opened with
-# the one-time code printed at the end ("cisco-pdm setup-code" prints a new one).
+# No secret file at any point: the login, CUCM's settings and the time zone are cisco-apps'; every
+# other setting is set on Cisco PDM's pages.
 #
 # --dry-run: says what each step would do, changes nothing (it may be run as any user).
 #
@@ -45,11 +45,14 @@ CONFIG=$ETC/config.toml
 UNIT=/etc/systemd/system/cisco-pdm.service
 APACHE=/etc/apache2
 # cisco-apps, the host's foundation, and the level of it Cisco PDM relies on (cisco-apps' README.md,
-# "For applications"). Level 3: the system packages too, git included (this script clones with it).
+# "For applications"): level 7, the shared login and CUCM's settings (level 6), and the library with the
+# pages' common parts.
 CISCO_APPS=/usr/local/sbin/cisco-apps-update
-CISCO_APPS_LEVEL=3
+CISCO_APPS_LEVEL=7
+CISCO_APPS_CLIENT=/opt/cisco-apps/src/client   # the library, installed in Cisco PDM's own environment
+CISCO_APPS_CLI=/opt/cisco-apps/venv/bin/cisco-apps
 APPS=/etc/cisco-apps.d
-PRODUCT=$APPS/cisco-pdm.toml             # Cisco PDM's product file: the host's root page lists it
+PRODUCT=$APPS/cisco-pdm.toml             # Cisco PDM's product file: the shared login and its menu
 SITE=""                                  # cisco-apps' sites: $SITE (80) and $SITE-ssl (443), as
                                          # cisco-apps-update --site names them; set by cisco_apps()
 APPS_HOST=""                             # the host's name, as cisco-apps has it (--host)
@@ -60,6 +63,7 @@ DRY_RUN=0
 HOST=""
 APACHE_CHANGED=0                         # Apache restarts only if this script changed what it reads
 WROTE=0                                  # put() wrote its file
+CHECK_PAUSE=2                            # seconds between two tries of check_login
 PLACED=()                                # what put() wrote: "new DEST" or "bak DEST" (take_back)
 
 say() { printf '\n==> %s\n' "$*"; }
@@ -183,6 +187,25 @@ cisco_apps() {
         return
     fi
     note "its sites: $SITE (port 80) and $SITE-ssl (port 443), for ${APPS_HOST:-its host}"
+}
+
+# An upgrade from 0.1 deletes Cisco PDM's own CUCM settings as the new version first opens the database, and that cannot
+# be undone: while CUCM is not set up in cisco-apps, or does not answer cisco-apps with these settings (a certificate or
+# a password it no longer has), every phone would lose its directories. So asked before any change. (A first install
+# waits for cisco-apps' setup wizard.) Nothing is asked of CUCM.
+cucm_set_up() {
+    compgen -G "$STATE/*.db" >/dev/null || return 0
+    say "CUCM's settings, which Cisco PDM now takes from cisco-apps"
+    local answer
+    if answer=$(cd / && runuser -u cisco-apps -- "$CISCO_APPS_CLI" settings --ready 2>&1); then
+        note "$answer"
+        return
+    fi
+    printf '%s\n' "$answer" | sed 's/^/    /'
+    local need="CUCM must work in cisco-apps first (above): without it, the phones would lose their directories"
+    [ "$DRY_RUN" = 1 ] || die "$need. Nothing was changed"
+    warn "$need"
+    note "without --dry-run: it stops here"
 }
 
 ask_host() {
@@ -324,7 +347,9 @@ python_env() {
     # pip builds in $SRC, a git clone kept from one install to the next: setuptools reuses its build/
     # and never removes a file from it, so a module deleted upstream would stay in the wheel after a
     # git pull. A clean build each time.
-    run rm -rf "$SRC/build"
+    run rm -rf "$SRC/build" "$CISCO_APPS_CLIENT/build"
+    # cisco-apps' library first, from its folder: it is on no package index.
+    run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$CISCO_APPS_CLIENT"
     run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$SRC"
     run ln -sfn "$VENV/bin/cisco-pdm" /usr/local/bin/cisco-pdm
     note "the command line: sudo -u cisco-pdm cisco-pdm ... (as the cisco-pdm user)"
@@ -343,8 +368,7 @@ bootstrap_file() {
     if [ -e "$CONFIG" ]; then
         note "already there: kept (never overwritten)"
         if [ -e "$ETC/secrets" ]; then
-            note "$ETC/secrets (an older version's secrets folder) is never read: once CUCM's password is saved"
-            note "on System > CUCM Settings, delete it (rm -r $ETC/secrets)"
+            note "$ETC/secrets (an older version's secrets folder) is never read: delete it (rm -r $ETC/secrets)"
         fi
         return
     fi
@@ -361,7 +385,49 @@ bootstrap_file() {
     run install -m 640 -o root -g cisco-pdm "$TMP/config.toml" "$CONFIG"
 }
 
-# ----- 4. the service -----------------------------------------------------------
+# ----- 4. the shared login (cisco-apps) ------------------------------------------
+
+# put NEW DEST: the file NEW at DEST (0644, root). A DEST that differs is shown, and replaced (kept as
+# DEST.bak) unless the admin says no: nobody could log in with an older one. Sets WROTE=1 when it writes DEST.
+put() {
+    local new=$1 dest=$2
+    if [ ! -e "$dest" ]; then
+        note "$dest: written"
+        run install -m 644 -o root -g root "$new" "$dest"
+        PLACED+=("new $dest")
+        WROTE=1
+    elif cmp -s "$new" "$dest"; then
+        note "$dest: unchanged"
+    else
+        note "$dest differs from Cisco PDM's version:"
+        diff -u "$dest" "$new" | sed 's/^/      /' | head -n 80 || true
+        if ask "Replace $dest (kept as $dest.bak)?" y; then
+            run cp -p "$dest" "$dest.bak"
+            run install -m 644 -o root -g root "$new" "$dest"
+            PLACED+=("bak $dest")
+            WROTE=1
+        else
+            warn "$dest: kept as it is; Cisco PDM's login may not work with it"
+        fi
+    fi
+}
+
+# Cisco PDM's product file (cisco-apps has Cisco PDM's preset: its name, its address), then
+# cisco-apps-update, which opens the login's private socket to Cisco PDM and fetches CUCM's missing images.
+shared_login() {
+    say "The shared login, https://$HOST/: Cisco PDM's product file $PRODUCT"
+    local file=$CODE/deploy/cisco-apps/cisco-pdm.toml
+    if [ ! -f "$file" ]; then
+        note "would write $PRODUCT (not there yet: the code is cloned first)"
+    else
+        put "$file" "$PRODUCT"
+    fi
+    if ! run "$CISCO_APPS"; then
+        warn "cisco-apps-update failed (above): nobody may be able to log in to Cisco PDM yet; run $CISCO_APPS once fixed"
+    fi
+}
+
+# ----- 5. the service -----------------------------------------------------------
 
 service() {
     say "The systemd unit: $UNIT"
@@ -403,32 +469,7 @@ service() {
     note "running, listening on ${sock:-the TCP address of $CONFIG}"
 }
 
-# ----- 5. Apache: Cisco PDM's snippets in cisco-apps' sites ------------------------
-
-# put NEW DEST: the file NEW at DEST (0644, root). A DEST that differs is shown, and replaced (kept as
-# DEST.bak) only if the admin says so. Sets WROTE=1 when it writes DEST.
-put() {
-    local new=$1 dest=$2
-    if [ ! -e "$dest" ]; then
-        note "$dest: written"
-        run install -m 644 -o root -g root "$new" "$dest"
-        PLACED+=("new $dest")
-        WROTE=1
-    elif cmp -s "$new" "$dest"; then
-        note "$dest: unchanged"
-    else
-        note "$dest differs from Cisco PDM's version:"
-        diff -u "$dest" "$new" | sed 's/^/      /' | head -n 80 || true
-        if ask "Replace $dest (kept as $dest.bak)?" n; then
-            run cp -p "$dest" "$dest.bak"
-            run install -m 644 -o root -g root "$new" "$dest"
-            PLACED+=("bak $dest")
-            WROTE=1
-        else
-            note "$dest: kept as it is"
-        fi
-    fi
-}
+# ----- 6. Apache: Cisco PDM's snippets in cisco-apps' sites ------------------------
 
 # place FILE DEST: deploy/apache/FILE, written for $HOST and $SITE, at DEST (see put).
 place() {
@@ -497,40 +538,38 @@ take_back() {
     PLACED=()
 }
 
-# ----- 6. the host's root page (cisco-apps) ------------------------------------------
+# ----- 7. the login answers ----------------------------------------------------------
 
-# Cisco PDM's product file (a comment only: cisco-apps has Cisco PDM's preset), then cisco-apps-update,
-# which rebuilds the page and fetches CUCM's missing images.
-root_page() {
-    say "The host's root page, https://$HOST/: Cisco PDM's product file $PRODUCT"
-    local file=$CODE/deploy/cisco-apps/cisco-pdm.toml
-    if [ ! -f "$file" ]; then
-        note "would write $PRODUCT (not there yet: the code is cloned first)"
-    else
-        put "$file" "$PRODUCT"
-    fi
-    if ! run "$CISCO_APPS"; then
-        warn "cisco-apps-update failed (above): the root page may not list Cisco PDM yet; run $CISCO_APPS once fixed"
-    fi
-}
-
-# ----- 7. the setup code ----------------------------------------------------------
-
-setup_code() {
-    say "The config page's setup"
-    local command=("$VENV/bin/cisco-pdm" -c "$CONFIG" setup-code --if-needed)
+# As Cisco PDM's own user: cisco-apps opens the private socket a few seconds after cisco-apps-update.
+# --login: nothing is asked of CUCM, whose password must not be tried again and again.
+check_login() {
+    say "The shared login, seen from Cisco PDM"
+    local command=("$VENV/bin/cisco-pdm" -c "$CONFIG" check --login) i answer=""
     if [ "$DRY_RUN" = 1 ]; then
         printf '    would run: runuser -u cisco-pdm --'
         printf ' %q' "${command[@]}"
         printf '\n'
-    else
-        (cd / && runuser -u cisco-pdm -- "${command[@]}") || die "no setup code (see above)"
+        return
     fi
+    for i in $(seq 1 10); do
+        if answer=$(cd / && runuser -u cisco-pdm -- "${command[@]}" 2>&1); then
+            note "it answers"
+            case $answer in
+                *"not set up yet"*)
+                    warn "CUCM is not set up yet on Cisco Apps Administration: until then the phones have no directory" ;;
+            esac
+            return
+        fi
+        sleep "$CHECK_PAUSE"
+    done
+    printf '%s\n' "$answer" | sed 's/^/    /'
+    warn "the shared login does not answer Cisco PDM (above): systemctl status cisco-apps"
 }
 
 main() {
     check_system
     cisco_apps
+    cucm_set_up
     find_code
     find_host
     system_user
@@ -540,15 +579,14 @@ main() {
     python_env
     state_dir
     bootstrap_file
+    shared_login   # before the service: it then has CUCM's settings as it starts, and the phones wait less
     service
     apache
-    root_page
-    setup_code
+    check_login
     say "Done"
-    note "Next: open the setup address above with the code, if one was printed (Cisco PDM's CUCM account must"
-    note "exist: \"CUCM setup\" in $SRC/README.md); after “Finish”, the directory sync job writes the line"
-    note "directories' IP Phone Services: Start Processing on System > Directory Sync Jobs (README \"Directory sync\")."
-    note "Then: sudo -u cisco-pdm cisco-pdm check. https://$HOST/ (cisco-apps' root page) lists Cisco PDM."
+    note "Log in at https://$HOST/ and choose Cisco Phone Directories Manager in Navigation. The first time, once"
+    note "CUCM is set on Cisco Apps Administration: Start Processing on System > Directory Sync Jobs writes the line"
+    note "directories' IP Phone Services (README \"Directory sync\"). Then: sudo -u cisco-pdm cisco-pdm check."
 }
 
 main

@@ -1,9 +1,7 @@
 {% extends "base.html" %}
 {% import "_fields.html" as fx %}
-{#- A settings page (System > CUCM Settings, Phone Settings, Configuration Site Access;
-    web/settings.py): each setting with its value and where it comes from (“database” or
-    “default”). The AXL password is write-only: the page says when and by whom it was set, never what it
-    is, and a form refused for another field does not keep it. -#}
+{#- A settings page (System > CUCM Refresh Settings, Phone Settings; web/settings.py): each setting with
+    its value and where it comes from (“database” or “default”). -#}
 {% block related %}
 <form method="get" action="{{ base }}/go" class="jumpmenu">
   <label for="related">Related Links:</label>
@@ -11,20 +9,17 @@
     {%- for name, other in pages.items() if other.name != page.name %}
     <option value="settings_{{ name }}"{% if loop.first %} selected{% endif %}>{{ other.title }}</option>
     {%- endfor %}
-    <option value="admins">Administrators</option>
+    <option value="jobs">Directory Sync Jobs</option>
   </select>
   <button type="submit">Go</button>
 </form>
 {% endblock %}
 {% block toolbar %}
 <button type="submit" form="pageform" name="action" value="save" class="tb-item"><span class="ci24 ci-save"></span>Save</button>
-{%- if page.password %}
-<button type="submit" form="pageform" name="action" value="test" class="tb-item"><span class="ci24 ci-test"></span>Test Connection</button>
-{%- endif %}
 {% endblock %}
 {% block status %}
 {% if error %}
-{% with flash = flash + [("warning" if confirm_lockout else "error", error)] %}{% include "_status.html" %}{% endwith %}
+{% with flash = flash + [("error", error)] %}{% include "_status.html" %}{% endwith %}
 {% else %}
 {% include "_status.html" %}
 {% endif %}
@@ -35,10 +30,6 @@
   <input type="hidden" name="form" value="{{ form_token }}">
   {#- The settings as the page was shown: a save over another admin's newer ones is refused. #}
   <input type="hidden" name="digest" value="{{ digest }}">
-  {%- if confirm_lockout %}
-  {#- The admin was warned that they would lose access, and saves anyway. #}
-  <input type="hidden" name="confirm_lockout" value="1">
-  {%- endif %}
   {#- The default button (Enter in a field): “Save”. #}
   <button type="submit" name="action" value="save" class="visually-hidden" tabindex="-1" aria-hidden="true">Save</button>
 </form>
@@ -53,7 +44,7 @@
     <p><span class="ci24 ci-warning"></span> Saved, not yet applied: {{ pending|join(", ") }}. Cisco PDM applies them when it restarts.</p>
     <button type="submit" class="formbutton">Restart Cisco PDM to Apply</button>
   </form>
-  <p class="note">The restart closes every session: each administrator, you included, will have to log in again. The phones wait a few seconds.</p>
+  <p class="note">Nobody is logged out. The phones wait a few seconds.</p>
 </fieldset>
 {%- endif %}
 
@@ -73,49 +64,16 @@
         {%- if row.default_text is not none %} (the default: {{ fx.shown(f, row.default_text) }}){% endif %}
       {%- endif %}</td></tr>
     <tr><td></td><td class="note">{{ f.note }}</td></tr>
-    {%- if f.key == "cucm.api_user" %}
-    <tr>
-      <td><label for="password">AXL Account Password</label></td>
-      {#- Write-only: never a value, and no saved password filled in by the browser. #}
-      <td><input id="password" name="password" type="password" maxlength="200" size="30" autocomplete="new-password"
-                 autocapitalize="none" spellcheck="false" form="pageform"></td>
-    </tr>
-    {%- if errors.get("password") %}
-    {{ fx.problem(errors.get("password")) }}
-    {%- elif typed %}
-    {{ fx.problem(typed_note) }}
-    {%- endif %}
-    <tr><td></td><td class="note origin">Password:
-      {% if password_origin == "database" and password_info %}<b>set in the database</b> on {{ password_info[0]|when }}{% if password_info[1] %} by {{ password_info[1] }}{% endif %}
-      {%- else %}<b>not set</b>{% endif %}.
-      Leave the field empty to keep it; a new password is tested in CUCM before being saved in the database (readable by Cisco PDM only), and is never shown.</td></tr>
-    {%- endif %}
-    {%- if f.key == "cucm.ca_pem" %}
-    <tr><td></td><td><button type="submit" form="pageform" name="action" value="fetch" class="cuesbutton">Use the Certificate Presented by CUCM</button></td></tr>
-    <tr><td></td><td class="note">Cisco PDM reads the certificate CUCM presents on port 8443, without trusting it, and puts it in the field: compare its SHA-256 fingerprint with the one in Cisco Unified OS Administration > Security > Certificate Management (“tomcat” certificate) before saving.</td></tr>
-    {%- endif %}
     {%- endfor %}
   </table>
-  {%- if chain %}
-  {% include "_cert_list.html" %}
-  {%- endif %}
-  {%- if page.password %}
-  <p class="note">A change of the publisher, the account, the password, the AXL version, the RisPort70 nodes or the certificate is tested in CUCM before being saved (AXL, RisPort70 and the list of administrators): nothing is saved if it does not work.</p>
-  {%- elif page.name == "access" %}
-  <p class="note">A change of the administration groups or accounts is read in CUCM before being saved: it is refused if nobody could log in any more. See also <a href="{{ base }}/admins">Administrators</a>
-    (the list in use).</p>
+  {%- if page.name == "cucm" %}
+  <p class="note">New RisPort70 nodes are tested in CUCM before being saved: nothing is saved if one does not answer.</p>
   {%- endif %}
 </fieldset>
-{%- if admins is not none %}
-{% include "_admin_list.html" %}
-{%- endif %}
 
 <fieldset class="buttonbar">
   <button type="submit" form="pageform" name="action" value="save" class="formbutton">Save</button>
-  {%- if page.password %}
-  <button type="submit" form="pageform" name="action" value="test" class="formbutton">Test Connection</button>
-  {%- endif %}
-  {#- Only on a page with a required field (“Configuration Site Access” has none). #}
+  {#- Only on a page with a required field. #}
   {%- if rows|map(attribute="field")|selectattr("required")|list %}
   <div class="required-note">
     <span class="ci24 ci-about"></span><span class="ci-required"></span><span class="req-text">- indicates required item.</span>

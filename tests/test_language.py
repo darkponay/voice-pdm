@@ -6,7 +6,6 @@ from __future__ import annotations
 
 import re
 
-from tests.test_setup_web import make_service
 from tests.test_web import BASE, ORIGIN, login, web  # noqa: F401 (web: a fixture)
 
 
@@ -16,23 +15,22 @@ def page_language(response) -> str:
 
 def test_cisco_pdm_ships_its_pages_in_english(web):  # noqa: F811
     client, *_ = web
-    page = client.get("/ui/login", headers={"Accept-Language": "fr-FR,fr;q=0.9"})
-    assert page_language(page) == "en" and ">Login</button>" in page.text
+    login(client)
+    page = client.get("/ui/about", headers={"Accept-Language": "fr-FR,fr;q=0.9"})
+    assert page_language(page) == "en" and "Logout" in page.text
 
 
 def test_the_pages_are_in_english_whatever_the_browser_asks(web):  # noqa: F811
     client, *_ = web
-    for header in ("fr-FR,fr;q=0.9", "de-DE", "es", ""):
-        page = client.get("/ui/login", headers={"Accept-Language": header})
-        assert page_language(page) == "en" and ">Login</button>" in page.text, header
     login(client)
-    page = client.get("/ui/n/", headers={"Accept-Language": "de-DE,de;q=0.9"})
-    assert page_language(page) == "en" and "Logout" in page.text and "Find and List Directories" in page.text
+    for header in ("fr-FR,fr;q=0.9", "de-DE", "es", ""):
+        page = client.get("/ui/n/", headers={"Accept-Language": header})
+        assert page_language(page) == "en" and "Logout" in page.text, header
+        assert "Find and List Directories" in page.text, header
 
 
 def test_there_is_no_language_to_choose(web):  # noqa: F811
     client, *_ = web
-    assert 'name="lang"' not in client.get("/ui/login").text
     login(client)
     page = client.get("/ui/n/").text
     assert 'name="lang"' not in page and f'action="{BASE}/language"' not in page
@@ -42,12 +40,3 @@ def test_there_is_no_language_to_choose(web):  # noqa: F811
     assert client.post("/ui/language", data={"lang": "de"}, headers=ORIGIN).status_code == 404
     client.cookies.set("__Host-cisco-pdm-lang", "de")  # an earlier version's picker: ignored
     assert page_language(client.get("/ui/n/")) == "en"
-
-
-def test_the_setup_wizard_has_no_picker_either(tmp_path, monkeypatch, caplog):
-    t = make_service(tmp_path, monkeypatch, caplog)  # setup mode: nobody can log in
-    try:
-        page = t.client.get("/ui/setup", headers={"Accept-Language": "de"})
-        assert 'name="lang"' not in page.text and page_language(page) == "en"
-    finally:
-        t.store.close()

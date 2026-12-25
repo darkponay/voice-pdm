@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 import pytest
@@ -9,38 +10,28 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 
 def test_example_config_loads():
     """The example is the bootstrap file only: every other setting has its default until it is
-    set on the config page (the setup wizard sets CUCM)."""
+    set on the config page."""
     cfg = config.load(EXAMPLE)
     assert cfg.notes == ()
     assert set(cfg.origins.values()) == {"default"}
-    assert not cfg.cucm_set and cfg.cucm.risport_nodes == ()
+    assert cfg.cucm.risport_nodes == ()  # the publisher, which cisco-apps gives (shared.py)
     assert cfg.general.default_region == "FR"
     assert cfg.cucm.device_ownership == "both"
     assert cfg.phones.mra_policy == "reject"
     assert cfg.web.admin_base_url == "https://svc.example.net/pdm"
-    set_up = config.load(EXAMPLE, {"cucm.publisher": "cucm-pub.example.net", "cucm.api_user": "x"})
-    assert set_up.cucm.risport_nodes == ("cucm-pub.example.net",)  # empty list = publisher
-
-
-MINIMAL = {"cucm.publisher": "p", "cucm.api_user": "x"}  # as set on the config page
 
 
 def _load(tmp_path, text="", settings=None):
     """The bootstrap file `text`, with the config page's `settings` (the database's)."""
     path = tmp_path / "c.toml"
     path.write_text(text, encoding="utf-8")
-    return config.load(path, {**MINIMAL, **(settings or {})})
+    return config.load(path, settings or {})
 
 
 def test_bad_values(tmp_path):
     def load(settings=None, text=""):
         return _load(tmp_path, text, settings)
 
-    # Not set yet (a new install): setup mode, the config page's wizard sets it.
-    path = tmp_path / "c.toml"
-    path.write_text("", encoding="utf-8")
-    unset = config.load(path, {"cucm.api_user": "x"})
-    assert unset.cucm.publisher == "" and not unset.cucm_set and unset.cucm.risport_nodes == ()
     with pytest.raises(config.ConfigError, match="device_ownership must be one of"):
         load({"cucm.device_ownership": "all"})
     with pytest.raises(config.ConfigError, match="not an IP address"):
@@ -69,17 +60,14 @@ def test_expressway_ips_are_normalized(tmp_path):
 
 
 def test_host_names_are_checked(tmp_path):
-    def load(publisher, nodes=()):
-        return _load(tmp_path, settings={"cucm.publisher": publisher, "cucm.risport_nodes": list(nodes)})
+    def load(*nodes):
+        return _load(tmp_path, settings={"cucm.risport_nodes": list(nodes)}).cucm.risport_nodes
 
-    assert load("cucm-pub.example.net").cucm.publisher == "cucm-pub.example.net"
-    assert load("fd00::10").cucm.risport_nodes == ("fd00::10",)
-    assert not load("").cucm_set  # empty: not set (setup mode)
+    assert load("cucm-sub.example.net", "fd00::10") == ("cucm-sub.example.net", "fd00::10")
+    assert load() == ()
     for bad in ("cucm.example.net:8443", "https://cucm.example.net", "cucm/axl"):
-        with pytest.raises(config.ConfigError, match="host name or IP address"):
+        with pytest.raises(config.ConfigError, match="risport_nodes: .*host name or IP address"):
             load(bad)
-    with pytest.raises(config.ConfigError, match="risport_nodes"):
-        load("pub", ["sub:8443"])
 
 
 def test_ipv6_publisher_url_is_bracketed():
@@ -215,17 +203,20 @@ timezone = "Europe/Paris"
 
 def test_the_removed_login_domain_is_ignored_in_the_file_and_refused_from_the_database(tmp_path):
     """web.login_domain is gone: an old file that still sets it loads, with a note; a
-    database still holding it would be refused, so the upgrade (store schema 19) deletes it."""
+    database still holding it would be refused, so the upgrade (store schema 19) deletes it.
+    So are CUCM's settings, the administrators and the time zone (schema 20): cisco-apps'."""
     path = tmp_path / "config.toml"
     path.write_text(INSTALLED + 'login_domain = "example.net"\n', encoding="utf-8")
     cfg = config.load(path)
     assert not hasattr(cfg.web, "login_domain") and "web.login_domain" not in config.PAGE_SETTINGS
     assert cfg.notes == (
-        "config.toml still sets web.login_domain: ignored, Cisco PDM no longer adds a domain to the user ID typed "
-        "on the login page: administrators type their full CUCM user ID, as on Cisco Unified CM Administration. "
-        "Remove it from config.toml.",)
-    with pytest.raises(config.ConfigError, match="may not set: web.login_domain"):
-        config.load(path, {"web.login_domain": "example.net"})
+        "config.toml still sets web.login_domain: ignored, administrators type their full CUCM user ID, as on Cisco "
+        "Unified CM Administration. Remove it from config.toml.",)
+    for key in ("web.login_domain", "cucm.publisher", "cucm.api_user", "cucm.axl_version", "cucm.ca_pem", "web.timezone",
+                "web.admin_groups", "web.admin_users", "web.admin_refresh_seconds"):
+        assert key not in config.PAGE_SETTINGS
+        with pytest.raises(config.ConfigError, match=f"may not set: {key}"):
+            config.load(path, {key: "x"})
 
 
 def test_an_installed_bootstrap_file_loads_with_no_note(tmp_path):
@@ -236,49 +227,48 @@ def test_an_installed_bootstrap_file_loads_with_no_note(tmp_path):
     assert cfg.web.listen_socket == "/run/cisco-pdm/http.sock"
     assert cfg.web.admin_base_url == "https://svc.example.net/pdm"
     assert str(cfg.database.path).replace("\\", "/") == "/var/lib/cisco-pdm/cisco-pdm.db"
-    settings = {"cucm.publisher": "cucm-pub.example.net", "cucm.api_user": "axladmin",
-                "web.phone_base_url": "http://svc.example.net/pdm"}
+    settings = {"cucm.device_ownership": "owner", "web.phone_base_url": "http://svc.example.net/pdm"}
     cfg = config.load(path, settings)
-    assert cfg.notes == () and cfg.cucm_set and cfg.cucm.publisher == "cucm-pub.example.net"
+    assert cfg.notes == () and cfg.cucm.device_ownership == "owner"
     assert {k for k, v in cfg.origins.items() if v == "database"} == set(settings)
 
 
 def test_page_settings_in_the_file_are_ignored_and_reported(tmp_path):
-    """A page setting still in the file does not stop the service: it is ignored (the
-    database's value, else the default, is used) and named in a note; so are
-    general.secrets_dir and cucm.ca_file. A misspelled key is still refused."""
+    """A page setting still in the file does not stop the service: it is ignored (the database's value, else the
+    default, is used) and named in a note; so are the settings an older version had. A misspelled key is refused."""
     path = tmp_path / "config.toml"
     path.write_text(OLD, encoding="utf-8")
     cfg = config.load(path)
-    assert not cfg.cucm_set and cfg.cucm.publisher == "" and cfg.cucm.api_user == ""
     assert cfg.general.default_region == "FR" and cfg.cucm.device_ownership == "both"
-    assert cfg.phones.language == "en" and cfg.web.phone_base_url == "" and cfg.web.timezone == ""
+    assert cfg.phones.language == "en"
+    assert cfg.web.phone_base_url == "http://svc.example.net/pdm"  # the default: the config page's host
     assert set(cfg.origins.values()) == {"default"}
     assert cfg.web.admin_base_url == "https://svc.example.net/pdm"  # a bootstrap setting: read
-    assert not hasattr(cfg.general, "secrets_dir") and not hasattr(cfg.cucm, "ca_file")
-    pages, secrets, ca = cfg.notes  # one note per kind
-    assert pages == (
-        "config.toml still sets general.default_region, cucm.publisher, cucm.api_user, cucm.device_ownership, "
-        "phones.language, web.phone_base_url, web.timezone: ignored, they are set on the config page only "
-        "(System > CUCM Settings; System > Phone Settings; System > Configuration Site Access). Remove them from "
-        "config.toml (set them there first if they are not set yet).")
-    assert secrets.startswith("config.toml still sets general.secrets_dir: ignored, no secret file is read")
-    assert "System > CUCM Settings" in secrets and secrets.endswith(
-        "Remove it from config.toml, and delete that folder (/etc/cisco-pdm/secrets).")
-    assert ca.startswith("config.toml still sets cucm.ca_file: ignored") and "“CUCM Certificate”" in ca
-    assert "config-page logins fail" in ca and '"cisco-pdm setup-code", step “CUCM”' in ca  # the way back in
+    for section, name in (("general", "secrets_dir"), ("cucm", "ca_file"), ("cucm", "publisher"), ("cucm", "api_user"),
+                          ("web", "timezone")):
+        assert not hasattr(getattr(cfg, section), name), name
+    assert cfg.notes[0] == (  # one note for the page settings, one for each other key
+        "config.toml still sets general.default_region, cucm.device_ownership, phones.language, web.phone_base_url: "
+        "ignored, they are set on the config page only (System > CUCM Refresh Settings; System > Phone Settings). Remove "
+        "them from config.toml (set them there first if they are not set yet).")
+    notes = {re.match(r"config\.toml still sets ([a-z_.]+)", note).group(1): note for note in cfg.notes[1:]}
+    assert set(notes) == {"general.secrets_dir", "cucm.publisher", "cucm.api_user", "cucm.ca_file", "web.timezone"}
+    assert "no secret file is read" in notes["general.secrets_dir"] and "(/etc/cisco-pdm/secrets)" in notes["general.secrets_dir"]
+    assert "cucm.publisher = old-pub.example.net: ignored" in notes["cucm.publisher"]
+    for key in ("cucm.publisher", "cucm.api_user", "cucm.ca_file", "web.timezone"):
+        assert "Cisco Apps Administration" in notes[key], key
 
     # The database's values are used, the file's never.
-    cfg = config.load(path, {"cucm.publisher": "pub.example.net", "cucm.api_user": "api", "phones.language": "de"})
-    assert cfg.cucm.publisher == "pub.example.net" and cfg.cucm.api_user == "api" and cfg.phones.language == "de"
-    assert cfg.origins["cucm.publisher"] == "database" and cfg.origins["web.timezone"] == "default"
-    assert cfg.cucm.device_ownership == "both" and cfg.general.default_region == "FR" and len(cfg.notes) == 3
+    cfg = config.load(path, {"cucm.risport_nodes": ["sub.example.net"], "phones.language": "de"})
+    assert cfg.cucm.risport_nodes == ("sub.example.net",) and cfg.phones.language == "de"
+    assert cfg.origins["phones.language"] == "database" and cfg.origins["web.phone_base_url"] == "default"
+    assert cfg.cucm.device_ownership == "both" and cfg.general.default_region == "FR" and len(cfg.notes) == 6
 
     # Ignored values are not checked either; one page setting alone gets its own wording.
-    path.write_text('[cucm]\npublisher = "bad:8443"\n', encoding="utf-8")
+    path.write_text('[cucm]\ndevice_ownership = "nobody"\n', encoding="utf-8")
     assert config.load(path).notes == (
-        "config.toml still sets cucm.publisher: ignored, it is set on the config page only (System > CUCM "
-        "Settings). Remove it from config.toml (set it there first if it is not set yet).",)
+        "config.toml still sets cucm.device_ownership: ignored, it is set on the config page only (System > CUCM "
+        "Refresh Settings). Remove it from config.toml (set it there first if it is not set yet).",)
     # An ignored folder that is not plain text is shown escaped.
     path.write_text('[general]\nsecrets_dir = "/etc/x\\ny"\n', encoding="utf-8")
     assert config.load(path).notes[0].endswith("delete that folder ('/etc/x\\ny').")
