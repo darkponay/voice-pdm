@@ -119,11 +119,11 @@ def test_login_lands_on_about_as_cucms_home_page(web, monkeypatch):  # noqa: F81
     assert len(parts["facts"]) == 4 and "Stalwart" not in parts["band"]  # no Stalwart server: no line
     # CUCM shows the login before this one: there is none yet.
     assert parts["login"] == "User gbernard has no earlier login to this server on record."
-    assert parts["notice"][:2] == ["Cisco PDM 9.8.7<br>Not a Cisco product.",
-                                   "Cisco PDM gives the Cisco IP phones of this CUCM cluster their directories: a "
-                                   "directory for each line, and additional directories. It reads "
-                                   "CUCM (AXL, RisPort70) with the account set on Cisco Apps Administration."]
-    assert parts["notice"][3] == (f'For information about Cisco PDM please see its <a href="{BASE}/help/" '
+    # The same two lines as on cisco-apps' login page (its preset, share/products/cisco-pdm.toml).
+    assert parts["notice"][:2] == [
+        "Cisco PDM gives Cisco IP phones their line directories and additional directories.",
+        "Not a Cisco product. The Cisco images come from the CUCM publisher."]
+    assert parts["notice"][2] == (f'For information about Cisco PDM please see its <a href="{BASE}/help/" '
                                   'target="HelpSystem">Online Help</a>.')
     login(client, previous_login=("2026-11-20T08:00:00+00:00", "192.0.2.7"))
     # As CUCM writes it: "User axladmin last logged in to this cluster on Tuesday, November 24, 2026 2:10 AM CET, ..."
