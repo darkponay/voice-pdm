@@ -53,7 +53,7 @@ class Section:
 
 
 # The table of contents, as CUCM's help orders it: the guide, the overview, then one part per
-# menu with a topic per page.
+# menu with a topic per page; last, what to do when something is wrong.
 SECTIONS = (
     Section("About this Guide", (Topic("about-guide", "About this Guide"),)),
     Section("Cisco PDM Administration Overview", (
@@ -74,6 +74,7 @@ SECTIONS = (
         Topic("stalwart-books", "Stalwart Address Book"),
         Topic("sources", "Sources"),
     )),
+    Section("Troubleshooting", (Topic("troubleshooting", "Troubleshooting"),)),
 )
 TOPICS = {topic.id: topic for section in SECTIONS for topic in section.topics}
 

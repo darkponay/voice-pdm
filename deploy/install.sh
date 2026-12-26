@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Install or update Cisco PDM on Debian 13, on a host set up by cisco-apps. cisco-apps runs it, from Cisco
-# Apps Administration (Software Upgrades > Install/Upgrade) or its command cisco-apps-install (README.md,
+# Apps Administration (Software Upgrades > Install/Upgrade) or its command cisco-apps-install (docs/setup.md,
 # "Install"). By hand, for development, as root, from a copy of the repository:
 #
 #   bash deploy/install.sh [--dry-run] [--host svc.example.net] [--repo URL]
 #
-# cisco-apps comes first, at level 7 or later (its README.md, "Install on Debian 13"): it installs every
-# Debian package Cisco PDM needs (Python, git, Apache...), Apache's modules, the host's two sites, CUCM's
+# cisco-apps comes first, at level 7 or later (its docs/setup.md, "Install"): it installs every Debian
+# package Cisco PDM needs (Python, git, Apache...), Apache's modules, the host's two sites, CUCM's
 # images, and the host's login page, https://<host>/, which every application shares. This script checks it
 # (cisco-apps-update --require) and installs no package itself, then adds only Cisco PDM's own pieces: its
 # system user, its code and service, its bootstrap file, its two Apache snippets in the folders of
@@ -41,9 +41,9 @@ ETC=/etc/cisco-pdm
 CONFIG=$ETC/config.toml
 UNIT=/etc/systemd/system/cisco-pdm.service
 APACHE=/etc/apache2
-# cisco-apps, the host's foundation, and the level of it Cisco PDM relies on (cisco-apps' README.md,
-# "For applications"): level 7, the shared login and CUCM's settings (level 6), and the library with the
-# pages' common parts.
+# cisco-apps, the host's foundation, and the level of it Cisco PDM relies on (cisco-apps'
+# docs/developers/contract.md, "Levels"): level 7, the shared login and CUCM's settings (level 6), and the
+# library with the pages' common parts.
 CISCO_APPS=/usr/local/sbin/cisco-apps-update
 CISCO_APPS_LEVEL=7
 CISCO_APPS_CLIENT=/opt/cisco-apps/src/client   # the library, installed in Cisco PDM's own environment
@@ -159,7 +159,7 @@ check_system() {
 # one it gives (never worked out here), and so is its host's name.
 cisco_apps() {
     say "cisco-apps, the host's foundation (system packages, Apache and its sites, CUCM's images): level $CISCO_APPS_LEVEL or later"
-    local need="install or upgrade cisco-apps to level $CISCO_APPS_LEVEL first (its README.md, \"Install on Debian 13\" or \"Upgrade\")"
+    local need="install or upgrade cisco-apps to level $CISCO_APPS_LEVEL first (its docs/setup.md, \"Install\" or \"Upgrade\")"
     if [ ! -x "$CISCO_APPS" ]; then
         [ "$DRY_RUN" = 1 ] || die "$need: $CISCO_APPS is not there"
         warn "$need: $CISCO_APPS is not there"
@@ -571,7 +571,7 @@ main() {
     say "Done"
     note "Log in at https://$HOST/ and choose Cisco Phone Directories Manager in Navigation. The first time, once"
     note "CUCM is set on Cisco Apps Administration: Start Processing on System > Directory Sync Jobs writes the line"
-    note "directories' IP Phone Services (README \"Directory sync\"). Then: sudo -u cisco-pdm cisco-pdm check."
+    note "directories' IP Phone Services (the documentation, \"Directory sync\"). Then: sudo -u cisco-pdm cisco-pdm check."
 }
 
 main

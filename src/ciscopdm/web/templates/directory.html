@@ -89,8 +89,8 @@
     </fieldset>
 
     {% if shared %}
-    {#- An additional directory is a CUCM IP Phone Service of its own: Cisco PDM publishes it (its only
-        writes to CUCM, one per click, after a question); CUCM's admins subscribe the phones. -#}
+    {#- An additional directory is a CUCM IP Phone Service of its own: Cisco PDM publishes it (one
+        write to CUCM per click, after a question); CUCM's admins subscribe the phones. -#}
     <fieldset>
       <legend>CUCM Service</legend>
       {%- for s in published %}

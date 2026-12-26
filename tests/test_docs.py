@@ -1,7 +1,7 @@
-"""The documentation says what the code does: the README's directory sync
-section (the commands, their refusal texts, the check lines, the /health keys, the run files,
-the control log lines, what becomes of a name with a control character),
-its settings table, the help pages' fields, and wording that no longer holds (the admin site's
+"""The documentation says what the code does: docs/directory-sync.md, and "The directory sync" in
+docs/troubleshoot.md (the commands, their refusal texts, the check lines, the /health keys, the run
+files, the control log lines, what becomes of a name with a control character), the settings table of
+docs/reference.md, the help pages' fields, and wording that no longer holds (the admin site's
 Publish is not Cisco PDM's only write to CUCM any more; a one-attempt write is never resent).
 The texts are compared with the code's own, whitespace aside, so that neither drifts alone."""
 
@@ -27,7 +27,8 @@ from ciscopdm.web.fields import FIELDS
 from ciscopdm.web.settings import PAGES
 
 ROOT = Path(__file__).resolve().parents[1]
-README = (ROOT / "README.md").read_text(encoding="utf-8")
+DOCS = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "README.md", *(ROOT / "docs").glob("*.md"))}
+SYNC, REFERENCE = DOCS["directory-sync.md"], DOCS["reference.md"]
 HELP = ROOT / "src" / "ciscopdm" / "web" / "templates" / "help"
 HELP_OF_PAGE = {"cucm": "cucm-refresh", "phones": "phone-settings"}
 
@@ -37,21 +38,18 @@ def flat(text: str) -> str:
     return " ".join(text.split())
 
 
-FLAT = flat(README)
+FLAT = " ".join(flat(text) for text in DOCS.values())
 
 
-def documented(text: str) -> bool:
-    return flat(text) in FLAT
+def section(document: str, title: str) -> str:
+    """A document's section under `## title`, to the next `## `."""
+    text = DOCS[document]
+    start = text.index(f"\n## {title}\n")
+    end = text.find("\n## ", start + 1)
+    return text[start:end if end >= 0 else len(text)]
 
 
-def section(title: str) -> str:
-    """The README's section under `## title`, to the next `## `."""
-    start = README.index(f"\n## {title}\n")
-    end = README.find("\n## ", start + 1)
-    return README[start:end if end >= 0 else len(README)]
-
-
-LINE_SERVICES = flat(section("Directory sync"))
+LINE_SERVICES = flat(SYNC) + " " + flat(section("troubleshoot.md", "The directory sync"))
 
 
 def at(text: str) -> float:
@@ -68,8 +66,8 @@ def job(**changes) -> LineJob:
 # ----- the settings table and the help pages' fields -------------------------------------------
 
 
-def test_the_readme_lists_every_page_setting_in_its_pages_row():
-    rows = {m.group(1): m.group(2) for m in re.finditer(r'^\s*\| "System > ([^"]+)" \| (.*) \|\r?$', README, re.M)}
+def test_the_reference_lists_every_page_setting_in_its_pages_row():
+    rows = {m.group(1): m.group(2) for m in re.finditer(r'^\s*\| "System > ([^"]+)" \| (.*) \|\r?$', REFERENCE, re.M)}
     for page in PAGES.values():
         row = rows[page.title]
         assert [key for key in page.keys if f"`{key}`" not in row] == [], page.title
@@ -143,10 +141,10 @@ def test_the_submit_date_time_and_the_last_user_of_the_job_not_executed_yet_are_
     assert "The job not executed yet has no Last User until it ran" in jobs
 
 
-def test_the_devices_left_out_setting_is_documented_in_the_readme_and_both_help_topics():
+def test_the_devices_left_out_setting_is_documented_in_the_reference_and_both_help_topics():
     label = FIELDS["phones.line_services_excluded"].label
     assert label == "Devices Left Out of Directory Sync"
-    rows = {m.group(1): m.group(2) for m in re.finditer(r'^\s*\| "System > ([^"]+)" \| (.*) \|\r?$', README, re.M)}
+    rows = {m.group(1): m.group(2) for m in re.finditer(r'^\s*\| "System > ([^"]+)" \| (.*) \|\r?$', REFERENCE, re.M)}
     assert ("`phones.line_services_excluded` (the devices the directory sync never writes"
             in rows["Phone Settings"])
     phone_settings = flat((HELP / "phone-settings.html").read_text(encoding="utf-8"))
@@ -179,14 +177,13 @@ def test_every_line_services_command_is_documented_with_its_syntax():
     actions = _subcommands(_subcommands(cli._parser())["directory-sync"])
     assert sorted(actions) == ["apply", "plan", "restore", "stop"]
     assert [s.split()[2] for s in SYNTAX] == ["plan", "apply", "restore", "stop"]
-    commands = section("Directory sync")
     for syntax in SYNTAX:
-        assert syntax in cli.__doc__, syntax  # `cisco-pdm --help`'s summary and the README agree
-        assert syntax in commands, syntax  # its section
-        assert syntax in README[README.index("\n## Commands\n"):], syntax  # and the list of every command
+        assert syntax in cli.__doc__, syntax  # `cisco-pdm --help`'s summary and the documents agree
+        assert syntax in section("directory-sync.md", "The commands"), syntax  # its own section
+        assert syntax in section("use.md", "Commands"), syntax  # and the list of every command
 
 
-def test_the_readme_quotes_the_refusals_as_the_commands_and_the_page_give_them():
+def test_the_documents_quote_the_refusals_as_the_commands_and_the_page_give_them():
     paused, _ = cli.health_refusal(None, {cli.HEALTH_PAUSED: ["inventory"]}, apply=True)
     before, after = paused.split("(inventory)")
     no_health, _ = cli.health_refusal(None, None, apply=True)
@@ -201,13 +198,13 @@ def test_the_readme_quotes_the_refusals_as_the_commands_and_the_page_give_them()
         linejob.START_CLI, linejob.CRASHED_TWICE, linejob.MOVED,
         linejob.RUN_NO_CUCM, linejob.RUN_NO_BASE_URL, linejob.RUN_PAUSED, linejob.RUN_CLI,
         linejob.RUN_BRAKED, linejob.RUN_REASON, linejob.RUN_NOT_STORED, linejob.RUN_ASKED,
-        "the pass in progress ends after SEP…: no other pass was run",
+        "the pass in progress ends after SEP...: no other pass was run",
     ]
     assert [t for t in texts if flat(t) not in LINE_SERVICES] == []
     assert "CUCM or Cisco PDM changed since the list was shown (digest " in LINE_SERVICES
 
 
-def test_the_digests_and_the_run_files_are_named_as_the_readme_shows_them(tmp_path):
+def test_the_digests_and_the_run_files_are_named_as_the_documents_show_them(tmp_path):
     when = datetime(2026, 11, 30, 10, 4, 12, tzinfo=UTC)
     command_line = RunFile(tmp_path, actor="command line (jdoe)", digest="1a2b3c4d5e6f", now=lambda: when)
     pass_file = RunFile(tmp_path, actor=linejob.JOB, now=lambda: when)
@@ -217,7 +214,7 @@ def test_the_digests_and_the_run_files_are_named_as_the_readme_shows_them(tmp_pa
     assert "cisco-pdm directory-sync apply --confirm 1a2b3c4d5e6f" in LINE_SERVICES
 
 
-def test_a_tab_inside_a_directory_name_is_removed_as_the_readme_says(tmp_path):
+def test_a_tab_inside_a_directory_name_is_removed_as_the_documents_say(tmp_path):
     store = Store(tmp_path / "cisco-pdm.db")
     try:
         store.set_label("+33199002627", "Bureau\t20A")
@@ -227,7 +224,7 @@ def test_a_tab_inside_a_directory_name_is_removed_as_the_readme_says(tmp_path):
     assert "a tab inside a name is removed (`Bureau<tab>20A` is saved as `Bureau20A`)" in LINE_SERVICES
 
 
-def test_an_older_name_with_a_control_character_goes_as_the_readme_says():
+def test_an_older_name_with_a_control_character_goes_as_the_documents_say():
     base = "http://pdm.example.net/pdm"
     # A tab or a line break goes to CUCM as a space: the service's name and the phones' copies.
     for text in ("Bureau\t20A", "Bureau\n20A"):
@@ -248,7 +245,7 @@ def test_an_older_name_with_a_control_character_goes_as_the_readme_says():
     assert flat("or a service name with a control character (above)") in LINE_SERVICES
 
 
-LOG_LINES = (  # as the README quotes them, and the format string the code logs them with
+LOG_LINES = (  # as docs/directory-sync.md quotes them, and the format string the code logs them with
     ("line services: started by <user>", "server.py", '"line services: started by %s"'),
     ("line services: stopped by <user>", "server.py", '"line services: stopped by %s"'),
     ("line services: a pass asked now by <user>", "server.py", '"line services: a pass asked now by %s%s"'),
@@ -260,7 +257,7 @@ LOG_LINES = (  # as the README quotes them, and the format string the code logs 
 )
 
 
-def test_the_control_log_lines_are_the_ones_the_readme_quotes():
+def test_the_control_log_lines_are_the_ones_the_documents_quote():
     for quoted, module, code in LOG_LINES:
         assert flat(quoted) in LINE_SERVICES, quoted
         assert code in (ROOT / "src" / "ciscopdm" / module).read_text(encoding="utf-8"), code
@@ -269,16 +266,16 @@ def test_the_control_log_lines_are_the_ones_the_readme_quotes():
 # ----- check and /health -------------------------------------------------------------------------
 
 
-def test_the_check_lines_are_the_ones_the_readme_shows():
+def test_the_check_lines_are_the_ones_the_documents_show():
     # Every number has its service already (else the to-do would add some): 4 subscriptions to make.
     plan = SimpleNamespace(numbers=[f"+3319900{n:04d}" for n in range(12)], numbers_with_service=12,
                            add=[], update=[], remove=[], subscribe=[1, 2, 3, 4], unsubscribe=[], rewrite=[],
                            foreign={}, not_numbers=())
-    assert f"Directory sync {cli.line_services_line(plan)}" in README
+    assert f"Directory sync {cli.line_services_line(plan)}" in SYNC
     # The second line (cli.line_writes_line), with counts that add up: of the 4 subscriptions, one
     # phone held, the 3 others each written once.
     writes = re.search(r'\n {15}(\d+) writes?, (\d+) phones? would restart, (\d+) held '
-                       r'\(see "cisco-pdm directory-sync plan"\)\n', README)
+                       r'\(see "cisco-pdm directory-sync plan"\)\n', SYNC)
     assert writes is not None and [int(n) for n in writes.groups()] == [3, 3, 1]
     now = at("2026-11-30 10:08:30")
     started = job(state=LINE_STARTED, changed_at=at("2026-11-30 10:00:00"), changed_by="axladmin",
@@ -286,17 +283,17 @@ def test_the_check_lines_are_the_ones_the_readme_shows():
                   last_pass=LinePass(at=now - 270, seconds=40, written=2, held=1,
                                      run_file="20261130T100412Z-job.json"))
     text, warning = cli.line_job_text(started, now)
-    assert not warning and f"Directory sync job: {text}" in README
+    assert not warning and f"Directory sync job: {text}" in SYNC
     braked = job(changed_at=at("2026-11-30 10:12:00"), changed_by=LINE_BY_PDM, reason="<reason>")
     text, warning = cli.line_job_text(braked, now)
     assert warning and f"WARNING: job: {text}" in LINE_SERVICES
     moved = job(reason=linejob.MOVED)
     text, _ = cli.line_job_text(moved, now)
     assert text.startswith("Stopped by install at ") and text.endswith(f": {linejob.MOVED}")
-    assert "job: Stopped by install at …: database moved" in LINE_SERVICES
+    assert "job: Stopped by install at ...: database moved" in LINE_SERVICES
     stopped = job(changed_by="command line (jdoe)")
     assert cli.line_job_text(stopped, now)[0].startswith("Stopped by command line (jdoe) at ")
-    assert "job: Stopped by command line (jdoe) at …" in LINE_SERVICES
+    assert "job: Stopped by command line (jdoe) at ..." in LINE_SERVICES
 
 
 def test_every_health_key_of_the_line_services_is_documented():
@@ -315,7 +312,7 @@ def test_every_health_key_of_the_line_services_is_documented():
 
 def test_the_line_services_pages_are_documented_as_cucms_job_scheduler_not_control_center():
     help_text = flat((HELP / "line-services.html").read_text(encoding="utf-8"))
-    for text in (README, help_text):
+    for text in (FLAT, help_text):
         assert "Control Center" not in text and "Refresh Page" not in text and "Not Running" not in text
     for words in ("Find and List Jobs", "Job Scheduler", "Start Processing", "Stop Processing", "Activate Selected",
                   "Job Results", "Total Number Of Records", "Back To Find/List"):
@@ -325,7 +322,7 @@ def test_the_line_services_pages_are_documented_as_cucms_job_scheduler_not_contr
 
 
 def test_publishing_is_no_longer_called_cisco_pdms_only_write():
-    sources = [README, (ROOT / "src" / "ciscopdm" / "web" / "views.py").read_text(encoding="utf-8"),
+    sources = [FLAT, (ROOT / "src" / "ciscopdm" / "web" / "views.py").read_text(encoding="utf-8"),
                (ROOT / "tests" / "test_publish.py").read_text(encoding="utf-8")]
     for text in sources:
         assert "only writes to CUCM" not in text and "Cisco PDM's only writes" not in text
