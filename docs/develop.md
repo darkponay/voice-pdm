@@ -27,13 +27,13 @@ On Windows, the same with `.venv\Scripts\` in place of `.venv/bin/`.
 
 ## The code
 
-The pages follow
-[Cisco Apps' rules for pages](https://github.com/darkponay/cisco-apps/blob/main/docs/developers/pages.md), and the
-installation [its contract](https://github.com/darkponay/cisco-apps/blob/main/docs/developers/contract.md). The login,
-the header, the logout and the end of a session are Cisco Apps' library, `ciscoapps_client`.
+Cisco Apps' library, `ciscoapps_client`, draws the pages and does the login, the logout and the end of a session.
+Cisco PDM gives it data. It has no script, and a small style sheet for the two columns of a directory's page. How to
+make a page: [Cisco Apps' rules for pages](https://github.com/darkponay/cisco-apps/blob/main/docs/developers/pages.md). The
+installation follows [its contract](https://github.com/darkponay/cisco-apps/blob/main/docs/developers/contract.md).
 
-The settings pages and the installer are nearly the same code in Cisco PDM, Cisco UMB, Cisco PRC, Cisco CLM and Cisco
-STM: a correction made in one belongs in the others too.
+The installer is nearly the same code in Cisco PDM, Cisco UMB, Cisco PRC, Cisco CLM and Cisco STM: a correction made in
+one belongs in the others too.
 
 | File | What it does |
 |---|---|
@@ -48,7 +48,7 @@ STM: a correction made in one belongs in the others too.
 | `src/ciscopdm/phone/` | the phones' screens: `views.py`, `xml.py`, their words in `texts.py`, the directories in `index.py` |
 | `src/ciscopdm/sources/` | the sources: `csvfile.py`, `manual.py`, `generated.py` (from CUCM), `naming.py` (Name Template, Corrections) |
 | `src/ciscopdm/stalwart/` | Stalwart: `client.py` (JMAP), `books.py`, `cards.py`, `sync.py` |
-| `src/ciscopdm/web/` | the pages. `onlinehelp.py` and `templates/help/`: the online help |
+| `src/ciscopdm/web/` | the pages: `views.py` (directories, sources, Stalwart servers), `settings.py` and `fields.py` (the settings), `linelist.py`, `linejob.py` (the job). `templates/help/`: the online help, one template per topic |
 | `deploy/` | the installer, the service, Apache's two files, the product file |
 
 Rules to keep:
@@ -57,7 +57,7 @@ Rules to keep:
   most, titles and prompts 32, and every text is ISO-8859-1. The pages, the help and the commands are in English only.
 - **A setting of a page** is declared in `config.py` and in `web/fields.py`, and written in
   [reference](reference.md#settings) and in the help of its page. `tests/test_docs.py` compares them.
-- **The help**: a topic is a file of `templates/help/`, listed in `SECTIONS` of `onlinehelp.py`.
+- **The help**: a topic is a file of `templates/help/`, listed in `HELP` of `web/views.py`.
 - **A write to CUCM** is sent once, never resent, and read back.
 - **The texts of the directory sync** quoted in these documents are compared with the code by `tests/test_docs.py`.
 

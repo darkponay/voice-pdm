@@ -7,8 +7,8 @@ Scheduler (measured on CUCM 15), a mixin of AdminViews.
     GET  /ui/line-services?select=all   the same, every box checked (Select All)
     POST /ui/line-services       action=start: Start Processing (the periodic job enabled, one click,
                                  as CUCM's); action=stop: Stop Processing (disabled at once);
-                                 action=activate with job=<the first row's Job Id>: Activate Selected
-                                 (that run, now)
+                                 action=activate with selected=<the first row's Job Id>: Activate
+                                 Selected (that run, now)
     GET  /ui/line-services/job?id=N   "Directory Sync Jobs" (CUCM's "Job Scheduler"): one run, from its
                                  Job Id: its Job Details and Job Results; the run not executed yet also
                                  shows what it will meet (Held Items, Phones Written in 24 Hours, Last
@@ -29,10 +29,10 @@ disabled. It goes through the same pass code, limits, holds and brakes, and is r
 holds (Start Processing lifts it), while a pass runs and while a command-line run writes
 (server.State). The runs already executed cannot be activated.
 
-No script (the CSP allows idle.js only): Select All is the button of a GET form
-that shows the page again with every box checked; the actions are the buttons of one POST
-form, with _guard's and _form's checks. The server shows Stop Processing while the job is enabled
+The pages are the kit's (ciscoapps_client). The actions are the buttons of one POST form, with _guard's
+and read_form's checks. The server shows Stop Processing while the job is enabled
 (or a pass asked while it is disabled has not ended) and Start Processing while it is disabled.
+A run cannot be deleted: no Delete Selected, and no Clear All, as on CUCM's page.
 
 The pages name devices, numbers, models, services by their 8-character uuid, counts and times; and
 the admins and OS users who acted: never a directory's label, a copy name or a service name (they
@@ -49,8 +49,12 @@ import re
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
+from ciscoapps_client import lists, texts
+from ciscoapps_client.forms import Cell, Fact, Grid, Group
+from ciscoapps_client.lists import Column, ListRow
+from ciscoapps_client.pages import Button
 from starlette.requests import Request
 from starlette.responses import Response
 
@@ -59,7 +63,6 @@ from ciscopdm.cucm import linejob
 from ciscopdm.cucm.lineapply import WriteItem
 from ciscopdm.plural import plural
 from ciscopdm.store import LineHold, LineJob, LineRun, LineWrite, Store
-from ciscopdm.web.onlinehelp import MONTHS
 
 if TYPE_CHECKING:
     from ciscoapps_client import Session
@@ -72,10 +75,15 @@ JOB_PATH = "/line-services/job"  # a run's page (CUCM's Job Scheduler), ?id=<its
 TITLE = "Find and List Jobs"  # the list's title bar, as CUCM's
 # A run's title bar: the menu item, as CUCM's job page repeats its menu item ("Job Scheduler").
 JOB_TITLE = "Directory Sync Jobs"
-TEMPLATE = "line_services.html"
-JOB_TEMPLATE = "line_job.html"
-# The two pages tell of a brake in their own Status box: no warning of every page there (views._render).
-TEMPLATES = (TEMPLATE, JOB_TEMPLATE)
+TOPIC = "line-services"  # of the online help
+COLUMNS = tuple(Column(key, word, sort=False) for key, word in (
+    ("id", "Job Id"), ("scheduled", "Scheduled Date Time"), ("submitted", "Submit Date Time"), ("description", "Description"),
+    ("status", "Status"), ("user", "Last User")))
+RESULTS = ("Job Launched Date Time", "Job Result Status", "Number Of Records Processed", "Number Of Records Failed",
+           "Total Number Of Records", "Log File Name")
+ACTIVATE = Button("Activate Selected", "unlock", action="activate", form="listform")
+START = Button("Start Processing", "start", action="start", form="listform")
+STOP = Button("Stop Processing", "cancel", action="stop", form="listform")
 ACTIONS = ("start", "stop", "activate")
 LISTED = 20  # the phones written in 24 hours, by name at most
 # The POST's fields: its two tokens, the action, and a box for each row (the run not executed yet, the
@@ -102,15 +110,12 @@ COMPLETED, INCOMPLETE = "Completed", "InComplete"
 RESERVED = frozenset(name.casefold() for name in (store_mod.LINE_BY_INSTALL, store_mod.LINE_BY_PDM))
 
 # What the pages say.
-READY = "Status: Ready"  # a run's page's first status line, as CUCM's Job Scheduler page (measured)
 STARTED = ("Processing started by {user}: Cisco PDM syncs the line directories to CUCM by itself again, {every}; "
            "the first pass begins now.")
 STOPPED = "Processing stopped by {user}: nothing more is written to CUCM until Start Processing."
 ACTIVATED = "Job {job} activated by {user}: the next pass begins now."
 ACTIVATED_ONCE = ("Job {job} activated by {user}: one pass begins now; then the job stays on hold (Start Processing "
                   "writes {every}).")
-NOTHING_SELECTED = ("No job is selected: check the first job (or Select All), then Activate Selected. Nothing was "
-                    "run.")
 ONLY_NEXT = ("Only the job not executed yet can be activated (Job {job}, the first row): the jobs checked have run "
              "already. Nothing was run.")
 UNKNOWN_JOB = "Job {job} is not in the list (the job not executed yet and the last 20 runs): nothing to show."
@@ -148,6 +153,11 @@ def frequency(minutes: int) -> str:
 def every(minutes: int) -> str:
     """The interval as the Status box's sentences say it: "every 10 minutes"."""
     return plural("every {n} minute", "every {n} minutes", minutes).format(n=minutes)
+
+
+def _lines(sentences: list[str]) -> Cell:
+    """Several lines of one paragraph."""
+    return Cell(sentences[0], more=tuple(sentences[1:]))
 
 
 def _sentence(text: str) -> str:
@@ -273,7 +283,8 @@ class LineServicesPages:
     # ----- times, as the pages write them (the pages' time zone) -----
 
     def _local_time(self, at: float) -> datetime:
-        return datetime.fromtimestamp(at, self._tz or UTC).astimezone(self._tz)
+        zone = self._zone()
+        return datetime.fromtimestamp(at, zone or UTC).astimezone(zone)
 
     def _clock(self, at: float) -> str:
         """"10:04", with the date in front when it is not today's (the Status box)."""
@@ -284,8 +295,8 @@ class LineServicesPages:
         return text
 
     def _moment(self, at: float) -> str:
-        """"2026-11-30 10:04 CET", as the pages' `when` filter writes a stored time."""
-        return self._when(datetime.fromtimestamp(at, UTC).isoformat())
+        """"2026-11-30 10:04 CET", as the pages write a stored time."""
+        return self.when(datetime.fromtimestamp(at, UTC).isoformat())
 
     def _long_time(self, at: float | None) -> str:
         """CUCM's Find and List Jobs and Server Date and Time, in CUCM's measured order and 24-hour
@@ -293,11 +304,8 @@ class LineServicesPages:
         CET"."""
         if at is None:
             return ""
-        found = self._local(datetime.fromtimestamp(at, UTC).isoformat())
-        if found is None:
-            return ""
-        local, zone = found
-        return f"{local.day} {MONTHS[local.month - 1]} {local.year} {local:%H:%M:%S} {zone}"
+        local, zone = self._local_time(at), self._moment(at).rpartition(" ")[2]
+        return f"{local.day} {texts.MONTHS[local.month - 1]} {local.year} {local:%H:%M:%S} {zone}"
 
     def _short_time(self, at: float | None) -> str:
         """The Job Scheduler page's times, as CUCM's (measured): "11/30/2026 17:16:43"."""
@@ -412,8 +420,26 @@ class LineServicesPages:
         if refused is not None:
             return refused
         view = await self._line_view()
-        selected = request.query_params.get("select") == "all"
-        return self._render(TEMPLATE, session, title=TITLE, **self._list_context(view, selected))
+        rows = self._job_rows(view)
+        listing = lists.listing(request.query_params, session.lists, "jobs", path=PATH, columns=COLUMNS)
+        shown = [ListRow([Cell(row.id, to=f"{JOB_PATH}?id={row.id}"), self._long_time(row.scheduled),
+                          self._long_time(row.submitted), row.description, row.status, row.last_user], key=str(row.id))
+                 for row in listing.show(rows, {})]
+        return self.page(
+            "ciscoapps/findlist.html", session, title=TITLE, topic=TOPIC, listing=listing, rows=shown, name="Jobs",
+            selected=PATH, buttons=[
+                Button("Select All", "select", to=listing.select_url(True), do="select-all"), ACTIVATE,
+                STOP if view.processing else START],
+            messages=[("info", texts.records_found(len(rows))), self._server_time(), *self._status_lines(view)],
+            notices=self._other_notices(), empty="The jobs cannot be read from the database.")
+
+    def _server_time(self) -> tuple[str, str]:
+        return "info", f"Server Date and Time: {self._long_time(time.time())}"
+
+    def _other_notices(self) -> list[tuple[str, str]]:
+        """What every page says while it lasts, without the brake's warning: these two pages tell of it themselves."""
+        text = self._cucm_notice()
+        return [("warning", text)] if text else []
 
     async def line_job_page(self, request: Request) -> Response:
         """A run's page (CUCM's Job Scheduler page): one run, from its Job Id in Find and List Jobs
@@ -430,53 +456,38 @@ class LineServicesPages:
         if row is None:
             session.flash.append(("error", UNKNOWN_JOB.format(job=asked) if JOB_ID.fullmatch(asked) else NO_JOB))
             return self._redirect(PATH)
-        return self._render(JOB_TEMPLATE, session, title=JOB_TITLE, **self._job_context(view, row))
+        lines = self._status_lines(view)
+        why = self._run_why(view, row.run) if row.run is not None else None
+        return self.page(
+            "ciscoapps/form.html", session, title=JOB_TITLE, topic=TOPIC, related=[("jobs", "Back To Find/List")],
+            messages=[("info", texts.READY), self._server_time(), *lines, *([why] if why else [])],
+            notices=self._other_notices(), groups=self._job_groups(view, row))
 
-    def _list_context(self, view: LineView, selected: bool) -> dict[str, Any]:
-        rows = self._job_rows(view)
-        return {
-            "server_time": self._long_time(time.time()),
-            "lines": self._status_lines(view),
-            "first_line": plural("{n} record found", "{n} records found", len(rows)).format(n=len(rows)),
-            "processing": view.processing,
-            "selected": selected,
-            "rows": [{"id": row.id, "scheduled": self._long_time(row.scheduled),
-                      "submitted": self._long_time(row.submitted), "description": row.description,
-                      "status": row.status, "last_user": row.last_user} for row in rows],
-        }
-
-    def _job_context(self, view: LineView, row: JobRow) -> dict[str, Any]:
+    def _job_groups(self, view: LineView, row: JobRow) -> list[Group]:
         """One run's page: its Job Details (as CUCM's, without Sequence), and its Job Results: an
         executed run's one row; the run not executed yet none, but what it will meet: Held Items,
-        Phones Written in 24 Hours, Last Error."""
-        details = [
-            ("Job id", str(row.id)),
-            ("Job Status", row.status),
-            ("Scheduled Date Time", self._short_time(row.scheduled)),
-            ("Submit Date Time", self._short_time(row.submitted)),
-            ("Job Description", row.description),
-            ("Frequency", row.frequency),
-            ("Job End Time", self._short_time(row.ended)),
-            ("Last Modified By", row.last_user),
-        ]
-        lines = self._status_lines(view)
-        context: dict[str, Any] = {"server_time": self._long_time(time.time()), "first_line": READY,
-                                   "details": details, "lines": lines, "upcoming": row.run is None}
+        Phones Written in 24 Hours, Last Error. The run file's name, never a link: run files hold names."""
         run = row.run
-        if run is None:
-            state = view.state
-            assert state is not None  # _upcoming_row gives no row without it
-            context.update(results=[], held=self._held(view), written=self._written(view),
-                           last_error=(f"{self._moment(state.error_at)}: {state.error}"
-                                       if state.error and state.error_at is not None else "None."))
-            return context
-        why = self._run_why(view, run)
-        if why is not None:
-            lines.append(why)
-        context["results"] = [{"launched": self._short_time(run.at), "status": run.result,
-                               "processed": str(run.processed), "failed": str(run.failed), "total": str(run.total),
-                               "log": run.run_file or ""}]
-        return context
+        details = Group("Job Details", [
+            Fact("Job id", str(row.id)),
+            Fact("Job Status", row.status),
+            Fact("Scheduled Date Time", self._short_time(row.scheduled)),
+            Fact("Submit Date Time", self._short_time(row.submitted)),
+            Fact("Job Description", row.description),
+            Fact("Frequency", row.frequency),
+            Fact("Job End Time", self._short_time(row.ended)),
+            Fact("Last Modified By", row.last_user),
+        ])
+        results = Group("Job Results", grid=Grid(RESULTS, [] if run is None else [
+            (self._short_time(run.at), run.result, run.processed, run.failed, run.total, run.run_file or "")],
+            empty="This job has not run yet."))
+        if run is not None:
+            return [details, results]
+        state = view.state
+        assert state is not None  # _upcoming_row gives no row without it
+        error = f"{self._moment(state.error_at)}: {state.error}" if state.error and state.error_at is not None else "None."
+        return [details, results, Group("Held Items", text=[_lines(self._held(view))]),
+                Group("Phones Written in 24 Hours", text=[_lines(self._written(view))]), Group("Last Error", text=[error])]
 
     def _run_why(self, view: LineView, run: LineRun) -> tuple[str, str] | None:
         """Why an executed run is InComplete: its result and what it means; for a brake, its reason,
@@ -507,12 +518,12 @@ class LineServicesPages:
         return found
 
     @staticmethod
-    def _run_during(run: LineRun, texts: list[tuple[float | None, str | None]]) -> str:
+    def _run_during(run: LineRun, found: list[tuple[float | None, str | None]]) -> str:
         """": <text>" of the first text made while the run ran (from its launch to its end, a second
         either side), else ""."""
         if run.ended is None:
             return ""
-        for at, words in texts:
+        for at, words in found:
             if at is not None and words and run.at - 1 <= at <= run.ended + 1:
                 return f": {words.rstrip('.')}"
         return ""
@@ -557,7 +568,7 @@ class LineServicesPages:
         if state is None:
             lines.append(("error", STATE_UNREADABLE.format(error=view.problem)))
             # A brake, this process's or the one last read (State.line_brake): every other page warns
-            # of it, and these pages have no such warning (views._render), so their Status box says it.
+            # of it, and these pages have no such warning (_other_notices), so their Status box says it.
             brake = self.state.line_brake()
             if brake is not None:
                 lines.append(("warning", self._brake_text(*brake)))
@@ -605,11 +616,11 @@ class LineServicesPages:
 
     async def _line_services_post(self, request: Request) -> Response:
         """The actions: every admin, with _guard's checks (HTTPS, a session, the same Origin, still an
-        admin) and _form's (the CSRF token, a single-use form token)."""
+        admin) and read_form's (the CSRF token, a single-use form token)."""
         session, refused = await self._guard(request, post=True)
         if refused is not None:
             return refused
-        form, refused = await self._form(request, session, max_files=0, max_fields=MAX_FIELDS, back=PATH)
+        form, refused = await self.read_form(request, session, max_fields=MAX_FIELDS, back=PATH)
         if refused is not None:
             return refused
         action = str(form.get("action") or "")
@@ -621,9 +632,9 @@ class LineServicesPages:
             session.flash.append(("error", RESERVED_USER.format(user=session.userid)))
             return self._redirect(PATH)
         # The Job Ids checked (a box's value; anything else counts as none).
-        chosen = {int(value) for value in form.getlist("job") if isinstance(value, str) and JOB_ID.fullmatch(value)}
+        chosen = {int(value) for value in lists.selected(form) if JOB_ID.fullmatch(value)}
         if action == "activate" and not chosen:
-            session.flash.append(("info", NOTHING_SELECTED))
+            session.flash.append(("error", texts.none_selected("Jobs")))
             return self._redirect(PATH)
         if self._line_lock is None:
             self._line_lock = asyncio.Lock()
@@ -649,7 +660,7 @@ class LineServicesPages:
             session.flash.append(("error", _sentence(error)))
             return
         # The pass in progress, if any: the page's Status box says when it ends (_status_lines), once.
-        session.flash.append(("ok", STOPPED.format(user=session.userid)))
+        session.flash.append(("info", STOPPED.format(user=session.userid)))
 
     async def _line_start(self, session: Session) -> None:
         """Start Processing (3.19): one click, as CUCM's. Started by the admin, with the installation;
@@ -670,7 +681,7 @@ class LineServicesPages:
             log.info("%s: Start Processing of the line services job refused: %s", session.userid, refusal)
             session.flash.append(("error", _sentence(refusal)))
             return
-        session.flash.append(("ok", STARTED.format(user=session.userid, every=every(self._minutes()))))
+        session.flash.append(("info", STARTED.format(user=session.userid, every=every(self._minutes()))))
 
     async def _line_activate(self, session: Session, chosen: set[int]) -> None:
         """Activate Selected, with the run not executed yet checked (the first row; executed runs
@@ -691,4 +702,4 @@ class LineServicesPages:
             session.flash.append(("error", _sentence(refusal)))
             return
         text = ACTIVATED if view.started else ACTIVATED_ONCE
-        session.flash.append(("ok", text.format(job=view.next_id, user=session.userid, every=every(self._minutes()))))
+        session.flash.append(("info", text.format(job=view.next_id, user=session.userid, every=every(self._minutes()))))

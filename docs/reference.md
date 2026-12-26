@@ -39,7 +39,7 @@ Administration, **System > CUCM Settings**. Another CUCM publisher set there emp
 | Default Screen Language | `phones.language` | English | English, French, German, Spanish: see [the phones' languages](#phone-languages) |
 | Dial Format | `phones.dial_format` | `+33123456789` | dial `+33…`, or the outside prefix then the national number |
 | Outside Prefix | `phones.outside_prefix` | 0 | digits, or nothing |
-| Check Subscriptions | `phones.check_subscriptions` | Yes | see [which phone may open what](#which-phone-may-open-what) |
+| Check Subscriptions | `phones.check_subscriptions` | True | see [which phone may open what](#which-phone-may-open-what) |
 | Device Name Prefixes | `phones.device_prefixes` | SEP | the device names that may use the phone screens, and that the directory sync writes |
 | Directory Sync Interval (Minutes) | `phones.line_sync_minutes` | 10 | 1 to 60 |
 | Directory Sync Writes per Phone (24 Hours) | `phones.line_writes_per_day` | 2 | 1 to 24 |
@@ -111,8 +111,8 @@ A phone request passes these checks, in this order:
 Cisco PDM reads the registrations every **Registration Refresh**. When a phone would be refused, it asks CUCM again
 about that phone, at most once in 10 seconds, and once a minute for one address.
 
-**The subscription check** (**Check Subscriptions**: Yes). An additional directory opens on a phone when CUCM has one of
-these:
+**The subscription check** (**Check Subscriptions**: True). An additional directory opens on a phone when CUCM has one
+of these:
 
 - an enabled service that opens it, with Enterprise Subscription;
 - a subscription of the phone to an enabled service, whose own copy of the URL opens it.
@@ -123,7 +123,8 @@ and at once when a phone is refused (at most once a minute; the phone waits 5 se
 the phone is told that the service is starting. When CUCM has not been read for **Registration Validity**, the phone
 gets "Service unavailable". Line directories are not concerned.
 
-With **Check Subscriptions** set to No, any registered desk phone that asks for an additional directory's URL gets it.
+With **Check Subscriptions** set to False, any registered desk phone that asks for an additional directory's URL gets
+it.
 The other checks stay.
 
 A directory's ID (`k7m2q9x4tz3b`) is drawn at random: 12 letters and digits, without 0, o, 1 and l. A phone cannot open
@@ -379,8 +380,8 @@ Then `apache2ctl configtest && systemctl restart apache2`.
 
 Cisco Apps runs `deploy/install.sh`, as root. In this order:
 
-1. It stops before any change if the server does not run Debian 13, or if Cisco Apps is missing or older than level 7
-   (`cisco-apps-update --require 7`). Once Cisco PDM is installed, it also stops while CUCM does not work in Cisco Apps:
+1. It stops before any change if the server does not run Debian 13, or if Cisco Apps is missing or older than level 8
+   (`cisco-apps-update --require 8`). Once Cisco PDM is installed, it also stops while CUCM does not work in Cisco Apps:
    without it, the phones would lose their directories.
 2. It creates the system user `cisco-pdm`.
 3. It copies the code to `/opt/cisco-pdm/src`. It installs Cisco Apps' library and Cisco PDM in `/opt/cisco-pdm/venv`:

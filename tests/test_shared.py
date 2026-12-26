@@ -1,19 +1,33 @@
 """Additional directories: each a CUCM IP Phone Service of its own, managed by Cisco PDM's admins."""
 
-import html
 import sqlite3
 
 import pytest
+from ciscoapps_client import lists, texts
+from ciscoapps_client.reading import read
 
 from ciscopdm import cli
 from ciscopdm.contacts import Contact
 from ciscopdm import store as store_module
+from ciscopdm.web import views
 from ciscopdm.store import MAX_SHARED, MIGRATIONS, SHARED_ALPHABET, Store, StoreError, _statements, is_shared
 from tests.test_cli import make, run
 from tests.test_phone import get, state  # noqa: F401 - pytest fixture
 from tests.conftest import K1, K2, K3, KEYS
 from tests.test_subscriptions import publish
-from tests.test_web import BASE, CSV, ORIGIN, csrf_of, login, new_form, no_inline_script, web  # noqa: F401 - pytest fixture
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    CSV,
+    ORIGIN,
+    after,
+    confirm,
+    csrf_of,
+    login,
+    new_form,
+    no_inline_script,
+    page,
+    web,
+)
 
 PEOPLE = [Contact("Plombier Dupont", "+33472000000", True, "work"), Contact("SAMU", "15", False)]
 
@@ -230,17 +244,25 @@ def test_shared_pages_need_a_login(web):  # noqa: F811
 def test_an_admin_creates_fills_renames_and_deletes(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
-    assert f'<a href="{BASE}/s/">Additional Directory</a>' in client.get("/ui/n/").text  # every admin has the menu
-    assert client.get("/ui/s/").status_code == 200 and client.get("/ui/s/new").status_code == 200
+    assert ("Additional Directory", f"{BASE}/s/") in page(client, "/ui/n/").menus["Directory"]  # every admin has the menu
+    shown = page(client, "/ui/s/")
+    assert (shown.status_code, shown.title, shown.rows) == (200, "Find and List Additional Directories", [])
+    assert shown.empty == "No additional directory yet." and shown.link("Add New") == f"{BASE}/s/new"
+    new = page(client, "/ui/s/new")
+    assert new.status_code == 200 and new.toolbar == ["Save"] and new.related == [("shared", "Back To Find/List")]
 
     created = client.post("/ui/s/new", data={"csrf": csrf_of(admin), "form": new_form(admin), "label": "Fournisseurs"}, headers=ORIGIN)
     assert created.status_code == 303 and created.headers["location"] == f"{BASE}/s/{K1}"
-    page = html.unescape(client.get(f"/ui/s/{K1}").text)
-    assert "Additional Directory Configuration" in page and "Add successful" in page and "CUCM Service" in page
-    # The URL to paste into a CUCM IP Phone Service, and the steps in CUCM.
-    assert f'value="http://svc.example.net/pdm/phone/dir?d={K1}&name=#DEVICENAME#" size="80" readonly' in page
-    assert "Subscribe the Phones in CUCM" in page and "<b>Directories</b>" in page
-    assert f'href="{BASE}/s/{K1}/src/new"' in page  # Association: “Add a New Source”
+    shown = page(client, f"/ui/s/{K1}")
+    assert shown.title == "Additional Directory Configuration" and "CUCM Service" in shown.groups
+    assert shown.status == [("info", texts.ADDED), ("info", (  # what is left to do, once
+        "To show it on phones, publish it to CUCM (“Publish to CUCM” below), then subscribe the phones to its service."))]
+    # The URL to paste into a CUCM IP Phone Service; the steps in CUCM are in the page's help.
+    assert shown.values["Service URL"] == f"http://svc.example.net/pdm/phone/dir?d={K1}&name=#DEVICENAME#"
+    topic = page(client, "/ui/help/shared-directories").root.text
+    assert "Subscribe/Unsubscribe Services" in topic and "of type Directories" in topic and "Apply Config on the phones" in topic
+    assert shown.link("Add a New Source") == f"{BASE}/s/{K1}/src/new"  # Association
+    assert shown.toolbar == shown.bottom == ["Save", "Delete", "Add New"]
 
     renamed = client.post(
         f"/ui/s/{K1}/save", data={"csrf": csrf_of(admin), "form": new_form(admin), "label": "Fournisseurs Paris"}, headers=ORIGIN
@@ -255,14 +277,18 @@ def test_an_admin_creates_fills_renames_and_deletes(web):  # noqa: F811
     (source,) = state.store.sources(K1)
     assert added.status_code == 303 and added.headers["location"] == f"{BASE}/src/{source.id}"
     assert (source.label, source.contacts, source.owner) == ("Liste", 2, "gbernard")
-    assert f'value="s{K1}" selected' in client.get(f"/ui/src/{source.id}").text  # “Back To Directory”
+    assert page(client, f"/ui/src/{source.id}").related[:2] == [(f"s{K1}", "Back To Directory"),
+                                                                ("shared", "Back To Find/List")]
 
-    asked = client.post(f"/ui/s/{K1}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
+    asked = page(client, f"/ui/s/{K1}/delete")
     # CUCM's services not read yet (no job in tests): it may have one.
-    assert asked.status_code == 200 and "If it has a service in CUCM, delete it too" in html.unescape(asked.text)
+    assert asked.status_code == 200 and asked.values["CUCM Services"] == "not read from CUCM yet"
+    assert "if one of them opens a deleted directory, delete it in CUCM too" in " ".join(t for _, t in asked.status)
+    assert (asked.values["Display Name"], asked.values["ID"], asked.values["Contacts"]) == ("Fournisseurs Paris", K1, "2")
     assert K1 in state.store.labels()  # not yet
-    done = client.post(f"/ui/s/{K1}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"}, headers=ORIGIN)
+    done = confirm(client, asked)
     assert done.status_code == 303 and done.headers["location"] == BASE + "/s/"
+    assert after(client, done).status == [("warning", views.SERVICES_UNKNOWN), ("info", texts.DELETED)]
     assert state.store.labels() == {} and state.store.source(source.id) is None
     assert client.get(f"/ui/s/{K1}").status_code == 404 and client.get(f"/ui/src/{source.id}").status_code == 404
     assert client.get("/ui/go?to=s" + K2).headers["location"] == f"{BASE}/s/{K2}"  # the shape of a key only
@@ -272,14 +298,21 @@ def test_new_shared_directory_needs_a_free_name(web):  # noqa: F811
     client, state, _, admin = web
     state.store.add_shared("Fournisseurs")
     login(client)
-    for label, error in (("", "Give the additional directory a name"), ("FOURNISSEURS", "already has this name")):
+    name = "Display Name on Phone"
+    for label, error in (("", texts.required(name)), ("FOURNISSEURS", texts.not_unique(name)),
+                         ("x" * 33, texts.too_long(name, 32))):
         response = client.post("/ui/s/new", data={"csrf": csrf_of(admin), "form": new_form(admin), "label": label}, headers=ORIGIN)
-        assert response.status_code == 400 and error in html.unescape(response.text)
+        shown = read(response)
+        assert response.status_code == 400 and shown.problems == {"label": error} and shown.focus == "label"
+        assert shown.status == [("error", f"Add failed. {error}")] and shown.values[name] == label
+    assert len(state.store.labels()) == 1
     renamed = client.post(
         f"/ui/s/{K1}/save", data={"csrf": csrf_of(admin), "form": new_form(admin), "label": ""}, headers=ORIGIN
     )
-    assert renamed.status_code == 303 and state.store.labels()[K1] == "Fournisseurs"
-    assert "Give the additional directory a name" in html.unescape(client.get(f"/ui/s/{K1}").text)
+    assert renamed.status_code == 400 and state.store.labels()[K1] == "Fournisseurs"
+    assert read(renamed).problems == {"label": texts.required(name)}
+    assert read(renamed).status == [("error", f"Update failed. {texts.required(name)}")]
+    assert client.post("/ui/s/new", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN).status_code == 400
 
 
 def test_a_directory_deleted_meanwhile_gives_a_message_not_an_error(web):  # noqa: F811
@@ -304,7 +337,7 @@ def test_a_directory_deleted_meanwhile_gives_a_message_not_an_error(web):  # noq
         assert response.status_code == 303 and response.headers["location"] == BASE + "/s/"
         assert state.store.labels() == {}  # nothing recreated
     admin._key = real_key
-    assert "changed or deleted meanwhile" in html.unescape(client.get("/ui/s/").text)
+    assert "changed or deleted meanwhile" in page(client, "/ui/s/").root.text
 
 
 def test_a_source_deleted_meanwhile_gives_a_message_not_an_error(web):  # noqa: F811
@@ -312,33 +345,36 @@ def test_a_source_deleted_meanwhile_gives_a_message_not_an_error(web):  # noqa: 
     login(client)
     key = state.store.add_shared("Fournisseurs")
     source = state.store.add_source(key, "csv", "Liste", contacts=[])
-    real_form = admin._form
+    real_form = admin.read_form
 
     async def deleted_after_the_check(request, session, **kw):  # another admin deletes it meanwhile
         result = await real_form(request, session, **kw)
         state.store.remove_source(source)
         return result
 
-    admin._form = deleted_after_the_check
+    admin.read_form = deleted_after_the_check
     response = client.post(
         f"/ui/src/{source}/save",
         data={"csrf": csrf_of(admin), "form": new_form(admin), "name": "Autre"},
         files={"file": ("f.csv", CSV, "text/csv")},
         headers=ORIGIN,
     )
-    admin._form = real_form
+    admin.read_form = real_form
     assert response.status_code == 303 and response.headers["location"] == BASE + "/s/"
     assert state.store.sources(key) == []  # nothing recreated
-    assert "deleted meanwhile" in html.unescape(client.get("/ui/s/").text)
+    assert ("error", views.SOURCE_GONE) in page(client, "/ui/s/").status
 
 
 def test_a_404_under_shared_leads_back_to_the_shared_list(web):  # noqa: F811
     client, state, *_ = web
     state.store.add_shared("Fournisseurs")
     login(client)
-    page = html.unescape(client.get("/ui/s/9").text)
-    assert 'value="shared"' in page and "additional directory" in page.lower()
-    assert 'value="lines"' in html.unescape(client.get("/ui/n/33999999999").text)
+    shown = page(client, "/ui/s/9")
+    assert shown.status_code == 404 and shown.title == "Additional Directory Configuration"
+    assert shown.related == [("shared", "Back To Find/List")] and shown.toolbar == []
+    shown = page(client, "/ui/n/33999999999")
+    assert shown.status_code == 404 and shown.related == [("lines", "Back To Find/List")]
+    assert shown.status == [("error", texts.gone("33999999999"))]
 
 
 def test_premium_rate_numbers_are_flagged(web):  # noqa: F811
@@ -351,8 +387,35 @@ def test_premium_rate_numbers_are_flagged(web):  # noqa: F811
         files={"file": ("f.csv", "Nom;Numéro\nVoyance;08 99 23 45 67\nPlombier;04 72 00 00 00\n".encode(), "text/csv")},
         headers=ORIGIN,
     )
-    page = html.unescape(client.get(response.headers["location"].replace(BASE, "/ui")).text)
-    assert "1 premium-rate number" in page and "+33899234567" in page
+    (warning,) = [text for kind, text in after(client, response).status if kind == "warning"]
+    assert "1 premium-rate number" in warning and "+33899234567" in warning
+
+
+def test_several_additional_directories_are_deleted_after_one_question(web):  # noqa: F811
+    client, state, *_ = web
+    login(client)
+    a, b, c = (state.store.add_shared(label) for label in ("Clients", "Fournisseurs", "Urgences"))
+    state.store.add_source(b, "csv", "Liste", contacts=PEOPLE)
+    shown = page(client, "/ui/s/")
+    assert shown.toolbar == ["Add New", "Select All", "Clear All", "Delete Selected"]
+    assert shown.press(client, "Delete Selected", headers=ORIGIN).status_code == 303
+    shown = page(client, "/ui/s/")
+    assert shown.status == [("error", texts.none_selected("Additional Directories"))]
+    keys = {lists.split_key(n.attrs["value"])[0]: n.attrs["value"] for n in shown.root.all("input", name="selected")}
+    asked = shown.press(client, "Delete Selected", headers=ORIGIN, tick=list(keys.values()))
+    assert asked.status_code == 200 and texts.delete_several("Additional Directories") in asked.root.text
+    rows = [[td.text for td in tr.all("td")] for tr in asked.groups["Additional Directories to Delete"].all("tr")]
+    assert [r for r in rows if r] == [["Clients", a, "not read from CUCM yet", "0", "0"],
+                                      ["Fournisseurs", b, "not read from CUCM yet", "1", "2"],
+                                      ["Urgences", c, "not read from CUCM yet", "0", "0"]]
+    assert len(state.store.labels()) == 3  # not yet
+    state.store.remove_shared(a)  # another admin...
+    state.store.set_label(c, "Numéros d'urgence")  # ...and what this question did not show
+    done = after(client, confirm(client, asked))
+    assert state.store.labels() == {c: "Numéros d'urgence"} and state.store.sources(b) == []
+    assert ("info", texts.records_deleted(1)) in done.status
+    assert [text for kind, text in done.status if kind == "error"] == [
+        texts.gone(a), views.CHANGED_SINCE.format(record=c)]
 
 
 def test_number_pages_still_work_with_shared_ones_around(web):  # noqa: F811

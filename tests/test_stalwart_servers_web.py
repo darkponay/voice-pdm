@@ -7,19 +7,19 @@ of these tests is searched for it."""
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
-import re
 from types import SimpleNamespace
 
 import pytest
+from ciscoapps_client import lists, pages, texts
+from ciscoapps_client.reading import read
 
 from ciscopdm.config import StalwartConfig
 from ciscopdm.contacts import Contact
 from ciscopdm.stalwart.client import JmapClient, check_app_password
 from ciscopdm.stalwart.sync import book_settings
 from ciscopdm.web import views
-from tests.test_stalwart_web import SECRETS, Axl, accounts, follow_servers, menu_of, page, post
+from tests.test_stalwart_web import BOOKS, SECRETS, Axl, accounts, books_menu, follow_servers, post
 from tests.test_stalwart import PASSWORD, URL, USER, FakeStalwart
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
     BASE,
@@ -29,6 +29,7 @@ from tests.test_web import (  # noqa: F401 - web: a pytest fixture
     login,
     new_form,
     no_inline_script,
+    page,
     web,
 )
 
@@ -108,24 +109,23 @@ def save_fields(rev=0, **changes):
     return {"url": URL, "user": USER, "password": "", "minutes": "10", "revision": str(rev), **changes}
 
 
-def text_of(response):
-    return re.sub(r"\s+", " ", html.unescape(response.text))
-
-
 def status_box(t, path=PAGE):
-    """The Status box of a page, as it reads (what the last action said)."""
-    text = page(t.client, path)[1]
-    start = text.index("<legend>Status</legend>")
-    return text[start:text.index("</fieldset>", start)]
+    """What the Status box of a page says (what the last action said), its lines one after the other."""
+    return " ".join(line for _kind, line in page(t.client, path).status)
 
 
-def password_input(response):
-    return re.search(r'<input id="password"[^>]*>', response.text).group(0)
+def password_input(shown):
+    return shown.root.first("input", id="password").attrs
 
 
-def under_a_field(text, message):
-    """The message is said next to its field (a "problems" list under it)."""
-    return re.search(r'<ul class="problems"><li>[^<]*' + re.escape(message), text) is not None
+def hidden(shown, name):
+    return dict(shown.form("pageform")[2]).get(name)
+
+
+def error_of(response):
+    """The one red line of the Status box."""
+    (line,) = [line for kind, line in read(response).status if kind == "error"]
+    return line
 
 
 # ----- the menu, the list -------------------------------------------------------------------
@@ -133,15 +133,13 @@ def under_a_field(text, message):
 
 def test_the_system_menu_always_offers_the_stalwart_servers(bare):
     t = bare
-    text = page(t.client, "/ui/n/")[1]
-    menu = menu_of(text)
-    assert "Administrators" not in menu  # cisco-apps'
-    assert f'<a href="{BASE}/stalwart/servers">Stalwart Servers</a>' in menu
-    assert menu.index(">System<") < menu.index("Stalwart Servers") and "Stalwart Address Book" not in menu
-    status, text = page(t.client, "/ui/stalwart/servers")
-    assert status == 200 and "<h2>Find and List Stalwart Servers</h2>" in text
-    assert "0 records found" in text and "No Stalwart server. On a Stalwart server" in text
-    assert f'<a href="{BASE}/stalwart/servers/new" class="tb-item">' in text  # “Add New”
+    menus = page(t.client, "/ui/n/").menus
+    assert "Administrators" not in str(menus)  # cisco-apps'
+    assert ("Stalwart Servers", f"{BASE}/stalwart/servers") in menus["System"] and not books_menu(menus)
+    shown = page(t.client, "/ui/stalwart/servers")
+    assert (shown.status_code, shown.title, shown.rows) == (200, "Find and List Stalwart Servers", [])
+    assert shown.empty == "No Stalwart server yet." and shown.toolbar == shown.bottom == ["Add New"]
+    assert shown.link("Add New") == f"{BASE}/stalwart/servers/new"
     assert t.client.get("/ui/stalwart/servers/").headers["location"] == f"{BASE}/stalwart/servers"
     assert t.client.get("/ui/go?to=servers").headers["location"] == f"{BASE}/stalwart/servers"
 
@@ -162,26 +160,22 @@ def test_the_list_of_servers_and_its_search(lab):
                OTHER)
     t.store.add_source("+33140000101", "stalwart", "Équipe", settings=book_settings("lab", "x", "c3"))
     asyncio.run(t.state.stalwart.discover("lab"))
-    status, text = page(t.client, "/ui/stalwart/servers")
-    assert status == 200 and "2 records found" in text
-    assert text.index(f"{BASE}/stalwart/servers/lab") < text.index(f"{BASE}/stalwart/servers/mail-2")
-    lab_row = text[text.index(f'<a href="{BASE}/stalwart/servers/lab">lab</a>'):text.index("</tr>",
-                                                                                         text.index("servers/lab"))]
-    assert f"<td>{URL}</td> <td>{USER}</td> <td>every 10 min</td> <td>read " in lab_row
-    assert '<td class="num">4</td> <td class="num">1</td>' in lab_row  # books, sources
-    mail_row = text[text.index(f'<a href="{BASE}/stalwart/servers/mail-2">'):]
-    assert "every 60 min</td> <td>never read</td> <td class=\"num\">?</td> <td class=\"num\">0</td>" in mail_row
+    shown = page(t.client, "/ui/stalwart/servers")
+    assert shown.headings == ["Name", "Address", "Cisco PDM Account", "Read Interval", "State", "Address Books", "Sources"]
+    lab_row, mail_row = shown.rows
+    assert lab_row[:4] == ["lab", URL, USER, "10 min"] and lab_row[4].startswith("read ")
+    assert lab_row[5:] == ["4", "1"]  # books, sources
+    assert mail_row == ["mail-2", "https://mail2.example.test", "pd2@example.test", "60 min", "never read", "", "0"]
+    assert shown.link("lab") == f"{BASE}/stalwart/servers/lab"
 
     def found(**params):
-        grid = html.unescape(t.client.get("/ui/stalwart/servers", params=params).text)
-        grid = grid[grid.index('<table class="grid">'):]
-        return [n for n in ("lab", "mail-2") if f"/stalwart/servers/{n}\"" in grid]
+        return [row[0] for row in page(t.client, "/ui/stalwart/servers", **params).rows]
 
     assert found(field="url", op="contains", q="MAIL2") == ["mail-2"]
     assert found(field="user", op="begins", q="cisco-pdm") == ["lab"]
     assert found(field="nope", op="begins", q="mail") == ["mail-2"]  # by name
     assert found(field="name", op="ends", q="b") == ["lab"]
-    assert "No Stalwart server matches the search." in page(t.client, "/ui/stalwart/servers?q=zzz")[1]
+    assert page(t.client, "/ui/stalwart/servers", q="zzz").status == [("info", texts.records_found(0))]
 
 
 def test_the_list_says_a_pause_or_an_error(lab):
@@ -189,11 +183,14 @@ def test_the_list_says_a_pause_or_an_error(lab):
     add_server(t)
     server = t.state.stalwart.servers["lab"]
     server.error, server.paused = "HTTP 401", True
-    text = page(t.client, "/ui/stalwart/servers")[1]
-    assert "paused: Stalwart refuses the app password" in text
+    (row,) = page(t.client, "/ui/stalwart/servers").rows
+    assert row[4].endswith("paused: Stalwart refuses the app password")
     server.paused, server.read_at = False, 1_700_000_000.0
-    text = page(t.client, "/ui/stalwart/servers")[1]
-    assert "error: HTTP 401" in text and "(read 2023-11-14" in text
+    (row,) = page(t.client, "/ui/stalwart/servers").rows
+    assert row[4].endswith("in error")
+    # Why, and what was read before: on the server's own page.
+    values = page(t.client, PAGE).values
+    assert "HTTP 401" in values["State"] and values["Last Successful Read"].startswith("2023-11-14")
 
 
 # ----- “Add New” ------------------------------------------------------------------------
@@ -201,14 +198,14 @@ def test_the_list_says_a_pause_or_an_error(lab):
 
 def test_add_a_server_the_service_follows_it_and_tests_it(lab, caplog):
     t = lab
-    response = t.client.get("/ui/stalwart/servers/new")
-    text = text_of(response)
-    assert response.status_code == 200 and "<h2>Stalwart Server Configuration</h2>" in text
-    assert 'name="name" type="text" value=""' in text and 'name="minutes" type="text" value="10"' in text
-    field = password_input(response)
-    assert 'type="password"' in field and 'autocomplete="new-password"' in field and " required" in field
-    assert "value" not in field and "Account > Credentials > App Passwords" in text
-    assert 'value="servers" selected' in text and 'form="deleteform"' not in text  # nothing to delete yet
+    shown = page(t.client, "/ui/stalwart/servers/new")
+    assert (shown.status_code, shown.title, shown.toolbar) == (200, "Stalwart Server Configuration", ["Save"])
+    assert shown.values["Name"] == "" and shown.values["Refresh Interval (minutes)"] == "10"
+    field = password_input(shown)
+    assert (field["type"], field["autocomplete"], field["aria-required"]) == ("password", "new-password", "true")
+    assert not field.get("value") and "Account > Credentials > App Passwords" in page(
+        t.client, "/ui/help/stalwart-servers").root.text
+    assert shown.related == [("servers", "Back To Find/List")]
     with caplog.at_level(logging.INFO, logger="ciscopdm"):
         done = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(minutes="15"))
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/stalwart/servers/lab"
@@ -220,80 +217,90 @@ def test_add_a_server_the_service_follows_it_and_tests_it(lab, caplog):
     assert t.made == [row.config]  # one client, with the saved account and app password
     assert ("gbernard added Stalwart server lab: https://mail.example.test, account cisco-pdm@example.test, read every "
             "15 min") in caplog.text
-    status, text = page(t.client, PAGE)
-    assert status == 200
-    assert ("Stalwart server “lab” added." in text and "Connection to Stalwart “lab” successful: Cisco PDM connects to it "
-            "as cisco-pdm@example.test, and 4 address books are shared with it read-only.") in text
-    assert text.index("“lab” added.") < text.index("Connection to Stalwart")
-    assert "<th>Account Seen by Stalwart:</th><td><b>cisco-pdm@example.test</b>" in text
-    assert f'<th>Shared Address Books:</th><td>4 read-only (<a href="{BASE}/stalwart">Stalwart Address Books</a>)' in text
-    assert "<th>State:</th><td>read " in text and "then every 15 minutes" in text
-    assert "App password: set " in text and " by gbernard." in text
-    assert f'<a href="{BASE}/stalwart">Stalwart Address Book</a>' in menu_of(text)  # now that there is a server
-    assert '<option value="stalwart">Stalwart Address Books</option>' in text  # “Related Links”
-    assert "Stalwart Address Book" in page(t.client, "/ui/n/33140000101/src/new")[1]  # the source kind too
+    shown = page(t.client, PAGE)
+    assert shown.status == [("info", texts.ADDED), ("info", (
+        "Connection to Stalwart “lab” successful: Cisco PDM connects to it as cisco-pdm@example.test, and 4 address books "
+        "are shared with it read-only."))]
+    values = shown.values
+    assert values["Account Seen by Stalwart"] == "cisco-pdm@example.test"
+    assert values["Shared Address Books"] == "4 read-only" and shown.link("4 read-only") == BOOKS
+    assert values["State"].startswith("read ") and values["State"].endswith(", then every 15 minutes")
+    row_of_password = shown.root.first("input", id="password").parent.text
+    assert "Set on " in row_of_password and " by gbernard" in row_of_password
+    assert books_menu(shown.menus)  # now that there is a server
+    assert shown.related == [("servers", "Back To Find/List"), ("stalwart", "Stalwart Address Books")]
+    # The source kind too.
+    kinds = page(t.client, "/ui/n/33140000101/src/new").root.first("select", id="kind")
+    assert "Stalwart Address Book" in [o.text for o in kinds.all("option")]
+
+
+NAME_RULE = "1 to 32 characters among a-z, 0-9 and “-”, starting with a letter or a digit"
+URL_RULE = "It must be https://server or https://server:port, without a path or a user name"
+USER_RULE = "It must be Cisco PDM's own account on this server"
+PASSWORD_RULE = "An app password is “app_” followed by 36 characters"
+MINUTES = "Refresh Interval (minutes)"
 
 
 @pytest.mark.parametrize("changes, field, message", [
-    ({"name": "Lab"}, "name", "The name must have 1 to 32 characters among a-z, 0-9 and “-”"),
-    ({"name": ""}, "name", "The name must have 1 to 32 characters"),
-    ({"name": "-lab"}, "name", "starting with a letter or a digit"),
-    ({"name": "a" * 33}, "name", "The name must have 1 to 32 characters"),
-    ({"name": "new"}, "name", "The name “new” is reserved: choose another one."),
-    ({"url": "http://mail.example.test"}, "url", "The address must be https://server or https://server:port"),
-    ({"url": URL + "/jmap"}, "url", "without a path or a user name"),
-    ({"url": "https://cisco-pdm:x@mail.example.test"}, "url", "without a path or a user name"),
-    ({"url": "https://mail.example.test:0"}, "url", "The address must be"),
-    ({"url": "https://mail.example.test:abc"}, "url", "The address must be"),
-    ({"url": ""}, "url", "The address must be"),
-    ({"user": ""}, "user", "The account must be Cisco PDM's own on this server"),
+    ({"name": "Lab"}, "name", NAME_RULE),
+    ({"name": ""}, "name", texts.required("Name")),
+    ({"name": "-lab"}, "name", NAME_RULE),
+    ({"name": "a" * 33}, "name", texts.too_long("Name", 32)),
+    ({"name": "new"}, "name", "“new” is reserved: choose another one."),
+    ({"url": "http://mail.example.test"}, "url", URL_RULE),
+    ({"url": URL + "/jmap"}, "url", URL_RULE),
+    ({"url": "https://cisco-pdm:x@mail.example.test"}, "url", URL_RULE),
+    ({"url": "https://mail.example.test:0"}, "url", URL_RULE),
+    ({"url": "https://mail.example.test:abc"}, "url", URL_RULE),
+    ({"url": ""}, "url", texts.required("Address")),
+    ({"user": ""}, "user", texts.required("Cisco PDM Account")),
     ({"user": "admin%alice@example.test"}, "user", "without a space, “:” or “%”"),
-    ({"user": "cisco-pdm:x@example.test"}, "user", "The account must be"),
-    ({"user": "cisco pdm@example.test"}, "user", "The account must be"),
-    ({"minutes": "0"}, "refresh", "The reading interval must be 1 to 1440 minutes."),
-    ({"minutes": "1441"}, "refresh", "The reading interval must be 1 to 1440 minutes."),
-    ({"minutes": "dix"}, "refresh", "The reading interval must be"),
-    ({"minutes": "-5"}, "refresh", "The reading interval must be"),
-    ({"minutes": ""}, "refresh", "The reading interval must be"),
-    ({"password": ""}, "password", "Type the app password of Cisco PDM's account on this server."),
-    ({"password": "MotDePasseAD!"}, "password", "This is not a Stalwart app password: “app_” "
-                                                "followed by 36 characters"),
-    ({"password": PASSWORD.upper()}, "password", "This is not a Stalwart app password"),
+    ({"user": "cisco-pdm:x@example.test"}, "user", USER_RULE),
+    ({"user": "cisco pdm@example.test"}, "user", USER_RULE),
+    ({"minutes": "0"}, "minutes", texts.out_of_range(MINUTES, 1, 1440)),
+    ({"minutes": "1441"}, "minutes", texts.out_of_range(MINUTES, 1, 1440)),
+    ({"minutes": "dix"}, "minutes", texts.not_a_number(MINUTES)),
+    ({"minutes": "-5"}, "minutes", texts.out_of_range(MINUTES, 1, 1440)),
+    ({"minutes": ""}, "minutes", texts.required(MINUTES)),
+    ({"password": ""}, "password", texts.required("App Password")),
+    ({"password": "MotDePasseAD!"}, "password", PASSWORD_RULE),
+    ({"password": PASSWORD.upper()}, "password", PASSWORD_RULE),
     ({"password": PASSWORD + "x"}, "password", "Account > Credentials > App Passwords."),
-    ({"password": "app_" + "8" * 36}, "password", "This is not a Stalwart app password"),
+    ({"password": "app_" + "8" * 36}, "password", PASSWORD_RULE),
 ])
 def test_a_new_server_is_refused_until_each_field_is_right(lab, changes, field, message):
     t = lab
     typed = fields(**changes)
     response = post(t.client, t.admin, "/ui/stalwart/servers/new", **typed)
-    text = text_of(response)
-    assert response.status_code == 400 and under_a_field(text, message)
-    assert "1 value to correct (shown under the fields): nothing was saved." in text
+    shown = read(response)
+    assert response.status_code == 400 and message in shown.problems[field] and shown.focus == field
+    assert error_of(response).startswith("Add failed. ") and message in error_of(response)
     assert t.store.stalwart_servers() == [] and t.store.secret("stalwart_lab") is None and t.started == []
     for name in ("name", "url", "user", "minutes"):  # what was typed is shown again...
-        assert f'name="{name}" type="text" value="{typed[name]}"' in text, name
-    assert "value" not in password_input(response)  # ...never the app password
-    assert (views.PASSWORD_NOT_KEPT in text) == (bool(typed["password"]) and field != "password")
+        assert shown.root.first("input", id=name).attrs["value"] == typed[name], name
+    assert not password_input(shown).get("value")  # ...never the app password
+    # One that was typed, and was right, must be typed again: the page says so.
+    assert (shown.problems.get("password") == texts.NOT_KEPT) == (field != "password")
 
 
 def test_every_problem_found_is_said_at_once(lab):
     t = lab
     response = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(url="http://x", password="nope"))
-    text = text_of(response)
-    assert response.status_code == 400 and "2 values to correct" in text
-    assert "The address must be https://server" in text and "This is not a Stalwart app password" in text
+    problems = read(response).problems
+    assert response.status_code == 400 and set(problems) == {"url", "password"}
+    assert URL_RULE in problems["url"] and PASSWORD_RULE in problems["password"]
 
 
 def test_a_name_or_an_account_another_server_has_is_refused(lab, monkeypatch):
     t = lab
     add_server(t)
     response = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(password=OTHER))
-    assert response.status_code == 400 and "Another Stalwart server already has this name." in text_of(response)
+    assert response.status_code == 400 and read(response).problems["name"] == texts.not_unique("Name")
     response = post(t.client, t.admin, "/ui/stalwart/servers/new",
                     **fields(name="other", url="https://other.example.test", user=USER.upper(), password=OTHER))
     assert response.status_code == 400
-    assert ("The Stalwart server “lab” already connects with this account: an account serves only one server "
-            "(Stalwart counts refused connections per account).") in text_of(response)
+    assert "The Stalwart server “lab” already connects with this account: an account serves only one server." in \
+        read(response).problems["user"]
     assert [r.config.name for r in t.store.stalwart_servers()] == ["lab"] and t.store.secret("stalwart_lab") == PASSWORD
     real = t.store.add_stalwart_server
 
@@ -303,10 +310,19 @@ def test_a_name_or_an_account_another_server_has_is_refused(lab, monkeypatch):
 
     monkeypatch.setattr(t.store, "add_stalwart_server", another_admin_first)
     response = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(name="mail", user="pd@example.test"))
-    text = text_of(response)
-    assert response.status_code == 409 and views.SERVER_TAKEN in text and views.PASSWORD_NOT_KEPT in text
+    assert response.status_code == 409 and views.SERVER_TAKEN in error_of(response)
+    assert read(response).problems == {"password": texts.NOT_KEPT}
     assert t.store.stalwart_server("mail").config.user == "someone@example.test"  # theirs, untouched
     assert t.store.secret("stalwart_mail") == OTHER
+
+
+def test_a_form_without_all_its_fields_is_refused(lab):
+    t = lab
+    add_server(t)
+    response = post(t.client, t.admin, "/ui/stalwart/servers/new", name="mail", url=URL)
+    assert response.status_code == 400 and t.started == ["lab"]
+    response = post(t.client, t.admin, f"{PAGE}/save", url=URL, revision="0")
+    assert response.status_code == 400 and t.store.stalwart_server("lab").rev == 0
 
 
 def test_a_new_server_is_added_once_whatever_the_clicks(lab):
@@ -325,18 +341,16 @@ def test_cisco_pdm_still_saves_servers_when_it_cannot_reach_stalwart(bare):
     t = bare
     done = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields())
     assert done.status_code == 303 and t.store.secret("stalwart_lab") == PASSWORD
-    text = status_box(t)
-    assert "Stalwart server “lab” added." in text and views.NO_CONNECTION in text
-    text = page(t.client, PAGE)[1]
-    assert "never read (Cisco PDM does not connect to Stalwart from here)" in text
-    assert "Stalwart Address Book</a>" not in menu_of(text)  # nothing reads it here
-    assert "<td>never read</td> <td class=\"num\">?</td>" in page(t.client, "/ui/stalwart/servers")[1]
+    assert page(t.client, PAGE).status == [("warning", views.NO_CONNECTION), ("info", texts.ADDED)]
+    shown = page(t.client, PAGE)
+    assert shown.values["State"] == "never read (Cisco PDM does not connect to Stalwart from here)"
+    assert not books_menu(shown.menus)  # nothing reads it here
+    assert page(t.client, "/ui/stalwart/servers").rows[0][4:6] == ["never read", ""]
     assert post(t.client, t.admin, f"{PAGE}/test").status_code == 303
     assert views.NO_CONNECTION in status_box(t)
     done = post(t.client, t.admin, f"{PAGE}/save", **save_fields(password=OTHER))
     assert done.status_code == 303 and t.store.secret("stalwart_lab") == OTHER
-    text = status_box(t)
-    assert "“lab” saved." in text and views.NO_CONNECTION in text and "pause" not in text
+    assert page(t.client, PAGE).status == [("warning", views.NO_CONNECTION), ("info", texts.UPDATED)]
 
 
 # ----- a server's page ------------------------------------------------------------------------------
@@ -345,20 +359,20 @@ def test_cisco_pdm_still_saves_servers_when_it_cannot_reach_stalwart(bare):
 def test_a_servers_page_never_shows_its_app_password(lab):
     t = lab
     add_server(t)
-    response = t.client.get(PAGE)
-    text = text_of(response)
-    assert response.status_code == 200 and PASSWORD not in response.text
-    field = password_input(response)
-    assert 'type="password"' in field and 'autocomplete="new-password"' in field
-    assert "value" not in field and "required" not in field  # empty keeps the stored one
-    assert "App password: set 2026-01-01" in text and " by gbernard." in text
-    assert "Leave the field empty to keep it; type a new one to replace it" in text
-    assert '<input type="hidden" name="revision" value="0">' in text
-    assert "<b>lab</b>" in text and 'name="name"' not in text  # fixed once added
-    assert "<th>Stalwart Address Book Sources:</th><td>no sources</td>" in text and "<th>State:</th><td>never read" in text
-    for button in ("pageform", "deleteform", "testform"):
-        assert f'form="{button}"' in text
-    assert 'value="servers" selected' in text and '<option value="stalwart">Stalwart Address Books</option>' in text
+    shown = page(t.client, PAGE)
+    assert shown.status_code == 200 and PASSWORD not in shown.html
+    field = password_input(shown)
+    assert (field["type"], field["autocomplete"]) == ("password", "new-password")
+    assert not field.get("value")  # empty keeps the stored one
+    about = shown.root.first("input", id="password").parent.text
+    assert "Set on 2026-01-01" in about and " by gbernard" in about
+    assert "Leave the field empty to keep the saved one; type a new one to replace it" in page(
+        t.client, "/ui/help/stalwart-servers").root.text
+    assert hidden(shown, "revision") == "0"
+    assert shown.values["Name"] == "lab" and shown.root.first("input", id="name") is None  # fixed once added
+    assert shown.values["Stalwart Address Book Sources"] == "no sources" and shown.values["State"].startswith("never read")
+    assert shown.toolbar == shown.bottom == ["Save", "Delete", "Test Connection", "Add New"]
+    assert shown.related == [("servers", "Back To Find/List"), ("stalwart", "Stalwart Address Books")]
 
 
 def test_a_server_without_an_app_password_says_so(lab):
@@ -366,8 +380,9 @@ def test_a_server_without_an_app_password_says_so(lab):
     add_server(t)
     with t.store._write(bump=False) as db:
         db.execute("DELETE FROM secret")
-    text = page(t.client, PAGE)[1]
-    assert "App password: none is saved, Cisco PDM cannot connect." in text
+    assert "None is saved: Cisco PDM cannot connect." in page(t.client, PAGE).root.text
+    # One can be saved, or the other settings alone.
+    assert post(t.client, t.admin, f"{PAGE}/save", **save_fields(minutes="20")).status_code == 303
 
 
 def test_save_keeps_the_app_password_when_empty_and_replaces_it_when_typed(lab, caplog):
@@ -384,12 +399,10 @@ def test_save_keeps_the_app_password_when_empty_and_replaces_it_when_typed(lab, 
     assert t.started == ["lab"]  # its job restarted, every 20 minutes
     assert ("gbernard changed Stalwart server lab (https://mail.example.test, account cisco-pdm@example.test): read "
             "every 20 min") in caplog.text
-    text = status_box(t)
-    assert "Stalwart server “lab” saved." in text and "Connection" not in text and "password" not in text
+    assert page(t.client, PAGE).status == [("info", texts.UPDATED)]
     assert t.made == []  # nothing new to test: not read
     post(t.client, t.admin, f"{PAGE}/save", **save_fields(rev=1, minutes="20"))
-    box = status_box(t)
-    assert "Update successful" in box and "Nothing changed." in box and t.store.stalwart_server("lab").rev == 1
+    assert page(t.client, PAGE).status == [("info", texts.NO_CHANGE)] and t.store.stalwart_server("lab").rev == 1
     t.fake.password = OTHER  # replaced in Stalwart: the old one is refused now
     done = post(t.client, t.admin, f"{PAGE}/save", **save_fields(rev=1, minutes="20", password=f"  {OTHER}\n"))
     assert done.status_code == 303
@@ -397,12 +410,11 @@ def test_save_keeps_the_app_password_when_empty_and_replaces_it_when_typed(lab, 
     assert t.store.secret("stalwart_lab") == OTHER and row.rev == 2  # without the white space around it
     assert row.password_set_at != OLD and row.password_set_by == "gbernard"
     text = status_box(t)
-    assert ("The new app password is used from now on, and the pause after refused connections is "
-            "lifted.") in text
+    assert texts.UPDATED in text
     assert "Connection to Stalwart “lab” successful" in text and len(t.made) == 1  # a new client, with it
     assert "gbernard changed Stalwart server lab" in caplog.text and "new app password" in caplog.text
     assert t.state.stalwart.servers["lab"].wake.is_set()  # its sources are read again now
-    assert "App password: set " in page(t.client, PAGE)[1]
+    assert "Set on " in page(t.client, PAGE).root.first("input", id="password").parent.text
 
 
 def test_a_new_app_password_ends_the_pause_after_refused_logins(lab, monkeypatch):
@@ -415,7 +427,7 @@ def test_a_new_app_password_ends_the_pause_after_refused_logins(lab, monkeypatch
     text = status_box(t)
     assert ("Stalwart “lab” refuses Cisco PDM's connection (cisco-pdm@example.test): its app password "
             "was refused.") in text and "server's page (System > Stalwart Servers): that lifts this pause" in text
-    assert "<th>State:</th><td><span class=\"ci24 ci-warning\"></span> Stalwart “lab” refuses" in page(t.client, PAGE)[1]
+    assert "Stalwart “lab” refuses Cisco PDM's connection" in page(t.client, PAGE).values["State"]
     sent = len(t.fake.requests)
     server.tried_at = -float("inf")
     post(t.client, t.admin, f"{PAGE}/test")  # while the pause holds, nothing is sent
@@ -435,8 +447,7 @@ def test_a_new_app_password_ends_the_pause_after_refused_logins(lab, monkeypatch
     assert not server.paused and server.error is None and server.discovery is not None
     assert server.wake.is_set()  # the job, paused for an hour, reads the sources now
     assert len(t.fake.requests) > sent
-    text = status_box(t)
-    assert "the pause after refused connections is lifted" in text and "Connection to Stalwart “lab” successful" in text
+    assert "Connection to Stalwart “lab” successful" in status_box(t)
 
 
 def test_a_changed_account_is_read_from_nothing_and_tested_at_once(lab):
@@ -460,12 +471,11 @@ def test_a_server_saved_meanwhile_is_not_overwritten_unseen(lab):
     add_server(t)
     t.store.update_stalwart_server(StalwartConfig("lab", URL, USER, refresh_seconds=1800), revision=0, by="dlee")
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(rev=0, minutes="20", password=OTHER))
-    text = text_of(response)
+    shown = read(response)
     assert response.status_code == 409
-    assert ("This Stalwart server was changed meanwhile by dlee: nothing was saved. The page shows its "
-            "current settings") in text
-    assert 'name="minutes" type="text" value="30"' in text  # its values now
-    assert '<input type="hidden" name="revision" value="1">' in text and views.PASSWORD_NOT_KEPT in text
+    assert error_of(response) == texts.changed_meanwhile("This Stalwart server", "dlee")
+    assert shown.values["Refresh Interval (minutes)"] == "30"  # its values now
+    assert hidden(shown, "revision") == "1" and shown.problems == {"password": texts.NOT_KEPT}
     row = t.store.stalwart_server("lab")
     assert row.config.refresh_seconds == 1800 and row.rev == 1 and t.store.secret("stalwart_lab") == PASSWORD
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(rev="x", minutes="20"))
@@ -479,19 +489,19 @@ def test_a_servers_settings_are_checked_as_a_new_ones(lab):
     add_server(t)
     add_server(t, StalwartConfig("mail-2", "https://mail2.example.test", "pd2@example.test"), OTHER)
     for changes, message in (
-        ({"url": "http://mail.example.test"}, "The address must be https://server"),
+        ({"url": "http://mail.example.test"}, URL_RULE),
         ({"user": "pd2@example.test"}, "The Stalwart server “mail-2” already connects with this account"),
-        ({"minutes": "0"}, "The reading interval must be 1 to 1440 minutes."),
-        ({"password": "pas-une-app"}, "This is not a Stalwart app password"),
+        ({"minutes": "0"}, texts.out_of_range(MINUTES, 1, 1440)),
+        ({"password": "pas-une-app"}, PASSWORD_RULE),
     ):
         response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(**changes))
-        text = text_of(response)
-        assert response.status_code == 400 and under_a_field(text, message), changes
-        assert '<input type="hidden" name="revision" value="0">' in text  # the revision it was read at
-        assert "value" not in password_input(response)
+        shown = read(response)
+        assert response.status_code == 400 and message in " ".join(shown.problems.values()), changes
+        assert hidden(shown, "revision") == "0"  # the revision it was read at
+        assert not password_input(shown).get("value")
     assert t.store.stalwart_server("lab").rev == 0 and t.store.secret("stalwart_lab") == PASSWORD
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(url="nope", password=OTHER))
-    assert views.PASSWORD_NOT_KEPT in text_of(response)
+    assert read(response).problems["password"] == texts.NOT_KEPT
 
 
 def test_an_account_taken_between_the_check_and_the_write(lab, monkeypatch):
@@ -506,7 +516,7 @@ def test_an_account_taken_between_the_check_and_the_write(lab, monkeypatch):
     monkeypatch.setattr(t.store, "update_stalwart_server", another_admin_first)
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(user="pd2@example.test"))
     assert response.status_code == 409
-    assert "Another Stalwart server now connects with this account: nothing was saved." in text_of(response)
+    assert read(response).problems["user"] == texts.not_unique("Cisco PDM Account")
     assert t.store.stalwart_server("lab").config.user == USER
 
 
@@ -526,10 +536,10 @@ def test_test_connection_says_what_stalwart_answered(lab, monkeypatch):
     post(t.client, t.admin, f"{PAGE}/test")
     text = status_box(t)
     assert "The connection to Stalwart “lab” failed:" in text and "busy" in text
-    text = page(t.client, PAGE)[1]
-    assert "the last read failed" in text and "<th>Last Successful Read:</th>" in text
-    assert "<th>Shared Address Books:</th><td>4 read-only" in text  # the last good list stays
-    monkeypatch.setattr(views, "REFRESH_WAIT_SECONDS", 0.05)
+    values = page(t.client, PAGE).values
+    assert "the last read failed" in values["State"] and values["Last Successful Read"]
+    assert values["Shared Address Books"] == "4 read-only"  # the last good list stays
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     async def slow(name):
         await asyncio.sleep(1)
@@ -553,7 +563,7 @@ def test_a_test_form_acts_once(lab):
 
 def test_a_save_while_the_service_is_busy_says_it_applies_soon(lab, monkeypatch):
     t = lab
-    monkeypatch.setattr(views, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     async def slow():
         await asyncio.sleep(1)
@@ -562,7 +572,7 @@ def test_a_save_while_the_service_is_busy_says_it_applies_soon(lab, monkeypatch)
     done = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields())
     assert done.status_code == 303 and t.store.stalwart_server("lab") is not None
     text = status_box(t)
-    assert "Stalwart server “lab” added." in text and views.NOT_APPLIED in text and "Connection" not in text
+    assert texts.ADDED in text and views.NOT_APPLIED in text and "Connection" not in text
 
     async def broken():
         raise OSError("disk full")
@@ -585,27 +595,27 @@ def test_delete_a_server_with_its_sources_after_a_question(lab, caplog):
     b = t.store.add_source("+33140000101", "stalwart", "Équipe", settings=book_settings("lab", "x", "c3"))
     other = t.store.add_source(key, "stalwart", "Ailleurs", settings=book_settings("mail-2", "b", "c1"))
     kept = t.store.add_source(key, "manual", "À la main", contacts=[Contact("SAMU", "15", False)])
-    asked = post(t.client, t.admin, f"{PAGE}/delete")
-    text = text_of(asked)
-    assert asked.status_code == 200
-    assert "You are about to permanently delete the Stalwart server “lab” and its app password." in text
-    assert ("Its 2 “Stalwart Address Book” sources, listed below, will be deleted too, with their entries "
-            "(1)") in text and "The address books stay in Stalwart" in text
-    assert f'<a href="{BASE}/src/{a}">Contacts d\'Alice</a>' in text and f'<a href="{BASE}/src/{b}">Équipe</a>' in text
-    assert f"Perso ({key})" in text and "+33140000101" in text and f"/src/{other}" not in text
-    assert '<input type="hidden" name="count" value="2">' in text
+    asked = page(t.client, f"{PAGE}/delete")
+    text = asked.root.text
+    assert asked.status_code == 200 and asked.toolbar == asked.bottom == ["Delete", "Cancel"]
+    assert texts.delete_one("Stalwart Server") in text and asked.values["Name"] == "lab"
+    (warning,) = [line for kind, line in asked.status if kind == "warning" and "app password" in line]
+    assert "The app password is deleted too." in warning and "The address books stay in Stalwart" in warning
+    assert "The 2 “Stalwart Address Book” sources below are deleted too, with their entries (1)" in warning
+    assert asked.link("Contacts d'Alice") == f"{BASE}/src/{a}" and asked.link("Équipe") == f"{BASE}/src/{b}"
+    assert f"Perso ({key})" in text and "+33140000101" in text and f"/src/{other}" not in asked.html
+    assert hidden(asked, "count") == "2"
     assert t.store.stalwart_server("lab") is not None  # not yet
     c = t.store.add_source(key, "stalwart", "Perso", settings=book_settings("lab", "t", "c2"))  # since the question
-    again = post(t.client, t.admin, f"{PAGE}/delete", confirm="1", count="2")
-    text = text_of(again)
+    again = asked.press(t.client, "Delete", headers=ORIGIN)
     assert again.status_code == 409
-    assert "This server now has 3 “Stalwart Address Book” sources, not 2: nothing was deleted." in text
-    assert '<input type="hidden" name="count" value="3">' in text and f"/src/{c}" in text  # asked again
+    assert [line for kind, line in again.status if kind == "error"] == [
+        "This server now has 3 “Stalwart Address Book” sources, not 2: nothing was deleted. Check below, then try again."]
+    assert hidden(again, "count") == "3" and f"/src/{c}" in again.html  # asked again
     assert t.store.stalwart_server("lab") is not None and t.store.source(c) is not None
-    token = new_form(t.admin)
     with caplog.at_level(logging.INFO, logger="ciscopdm"):
-        done = post(t.client, t.admin, f"{PAGE}/delete", token, confirm="1", count="3")
-    assert done.status_code == 303 and done.headers["location"] == f"{BASE}/stalwart/servers"
+        done = again.press(t.client, "Delete", headers=ORIGIN)
+    assert done.status_code == 303
     assert t.store.stalwart_server("lab") is None and t.store.secret("stalwart_lab") is None
     assert [t.store.source(s) for s in (a, b, c)] == [None, None, None]  # with their entries
     assert t.store.source(other) is not None and t.store.source(kept) is not None
@@ -613,25 +623,68 @@ def test_delete_a_server_with_its_sources_after_a_question(lab, caplog):
     assert ("gbernard deleted Stalwart server lab (https://mail.example.test, account cisco-pdm@example.test), its app "
             "password and 3 “Stalwart Address Book” source(s) with their entries") in caplog.text
     assert not any(secret in caplog.text for secret in SECRETS)
-    text = page(t.client, "/ui/stalwart/servers")[1]
-    assert "Stalwart server “lab” deleted, with its 3 “Stalwart Address Book” sources and their entries." in text
-    assert "Stalwart Address Book" not in menu_of(text)
-    resent = post(t.client, t.admin, f"{PAGE}/delete", token, confirm="1", count="3")  # the second click
-    assert resent.status_code == 303 and resent.headers["location"] == f"{BASE}/stalwart/servers"
-    assert "meanwhile" not in status_box(t, "/ui/stalwart/servers")
-    status, text = page(t.client, PAGE)
-    assert status == 404 and "This Stalwart server does not exist (or no longer exists)." in text and 'value="servers" selected' in text
+    shown = page(t.client, "/ui/stalwart/servers")
+    assert shown.status == [("info", texts.DELETED)] and not books_menu(shown.menus)
+    resent = again.press(t.client, "Delete", headers=ORIGIN)  # the second click
+    assert resent.status_code == 303 and "meanwhile" not in status_box(t, "/ui/stalwart/servers")
+    shown = page(t.client, PAGE)
+    assert shown.status_code == 404 and texts.gone("lab") in shown.root.text
+    assert shown.related == [("servers", "Back To Find/List")]
 
 
 def test_a_server_without_sources_is_deleted_with_its_password(lab):
     t = lab
     add_server(t)
-    text = text_of(post(t.client, t.admin, f"{PAGE}/delete"))
-    assert "listed below, will be deleted too" not in text and "Sources Deleted with the Server" not in text
-    assert post(t.client, t.admin, f"{PAGE}/delete", confirm="1").status_code == 409  # no count: asked again
-    assert post(t.client, t.admin, f"{PAGE}/delete", confirm="1", count="0").status_code == 303
+    asked = page(t.client, f"{PAGE}/delete")
+    assert "Sources to Delete" not in asked.groups and "sources below" not in asked.root.text
+    assert post(t.client, t.admin, f"{PAGE}/delete", action="yes").status_code == 409  # not the question's form: asked again
+    assert t.store.stalwart_server("lab") is not None
+    assert asked.press(t.client, "Delete", headers=ORIGIN).status_code == 303
     assert t.store.stalwart_servers() == [] and t.store.secret("stalwart_lab") is None
-    assert "Stalwart server “lab” deleted." in status_box(t, "/ui/stalwart/servers")
+    assert status_box(t, "/ui/stalwart/servers") == texts.DELETED
+
+
+def test_a_server_added_again_under_the_same_name_is_not_deleted_by_an_old_question(lab):
+    t = lab
+    add_server(t)
+    alone = page(t.client, f"{PAGE}/delete")
+    shown = page(t.client, "/ui/stalwart/servers")
+    key = shown.root.first("input", name="selected").attrs["value"]
+    several = shown.press(t.client, "Delete Selected", headers=ORIGIN, tick=[key])
+    t.store.remove_stalwart_server("lab")  # another admin, and a new one with this name
+    t.store.add_stalwart_server(SERVER, OTHER, by="dlee")
+    refused = alone.press(t.client, "Delete", headers=ORIGIN)
+    assert refused.status_code == 409 and t.store.secret("stalwart_lab") == OTHER
+    assert several.press(t.client, "Delete", headers=ORIGIN).status_code == 303
+    assert t.store.stalwart_server("lab") is not None and t.store.secret("stalwart_lab") == OTHER
+    assert views.CHANGED_SINCE.format(record="lab") in status_box(t, "/ui/stalwart/servers")
+
+
+def test_several_servers_are_deleted_after_one_question(lab, caplog):
+    t = lab
+    add_server(t)
+    add_server(t, StalwartConfig("mail-2", "https://mail2.example.test", "pd2@example.test"), OTHER)
+    add_server(t, StalwartConfig("mail-3", "https://mail3.example.test", "pd3@example.test"), OTHER)
+    sid = t.store.add_source("+33140000101", "stalwart", "Équipe", settings=book_settings("lab", "x", "c3"))
+    shown = page(t.client, "/ui/stalwart/servers")
+    assert shown.toolbar == ["Add New", "Select All", "Clear All", "Delete Selected"]
+    assert shown.press(t.client, "Delete Selected", headers=ORIGIN).status_code == 303
+    shown = page(t.client, "/ui/stalwart/servers")
+    assert shown.status == [("error", texts.none_selected("Stalwart Servers"))]
+    keys = {lists.split_key(n.attrs["value"])[0]: n.attrs["value"] for n in shown.root.all("input", name="selected")}
+    asked = shown.press(t.client, "Delete Selected", headers=ORIGIN, tick=[keys["lab"], keys["mail-2"], keys["mail-3"]])
+    assert asked.status_code == 200 and asked.toolbar == ["Delete", "Cancel"]
+    assert [tr.all("td")[0].text for tr in asked.groups["Stalwart Servers to Delete"].all("tr") if tr.all("td")] == [
+        "lab", "mail-2", "mail-3"]
+    assert "The app passwords are deleted too." in asked.root.text
+    assert asked.link("Équipe") == f"{BASE}/src/{sid}" and len(t.store.stalwart_servers()) == 3  # not yet
+    t.store.remove_stalwart_server("mail-2")  # another admin
+    with caplog.at_level(logging.INFO, logger="ciscopdm"):
+        assert asked.press(t.client, "Delete", headers=ORIGIN).status_code == 303
+    assert t.store.stalwart_servers() == [] and t.store.source(sid) is None and t.state.stalwart.servers == {}
+    assert page(t.client, "/ui/stalwart/servers").status == [
+        ("error", texts.gone("mail-2")), ("info", texts.records_deleted(2))]
+    assert caplog.text.count("gbernard deleted Stalwart server") == 2
 
 
 def test_forms_of_a_server_deleted_meanwhile_lead_back_to_the_list(lab, monkeypatch):
@@ -640,11 +693,11 @@ def test_forms_of_a_server_deleted_meanwhile_lead_back_to_the_list(lab, monkeypa
     tokens = {action: new_form(t.admin) for action in ("save", "test", "delete")}
     t.store.remove_stalwart_server("lab")  # another admin, a moment before
     for action, token in tokens.items():
-        response = post(t.client, t.admin, f"{PAGE}/{action}", token, **save_fields(password=OTHER), confirm="1",
+        response = post(t.client, t.admin, f"{PAGE}/{action}", token, **save_fields(password=OTHER), action="yes",
                         count="0")
         assert response.status_code == 303 and response.headers["location"] == f"{BASE}/stalwart/servers", action
         assert views.SERVER_GONE in status_box(t, "/ui/stalwart/servers"), action
-        again = post(t.client, t.admin, f"{PAGE}/{action}", token, **save_fields(), confirm="1", count="0")
+        again = post(t.client, t.admin, f"{PAGE}/{action}", token, **save_fields(), action="yes", count="0")
         assert again.status_code == 303 and views.SERVER_GONE not in status_box(t, "/ui/stalwart/servers")
     refused = t.client.post(f"{PAGE}/save", data={"csrf": "nope", "form": new_form(t.admin)}, headers=ORIGIN)
     assert refused.status_code == 404
@@ -675,7 +728,8 @@ def test_server_forms_need_this_sites_origin_and_a_valid_csrf(lab):
     for path, data in (("/ui/stalwart/servers/new", fields(name="mail", user="pd@example.test")),
                        (f"{PAGE}/save", save_fields(minutes="20", password=OTHER)),
                        (f"{PAGE}/test", {}),
-                       (f"{PAGE}/delete", {"confirm": "1", "count": "0"})):
+                       (f"{PAGE}/delete", {"action": "yes", "count": "0", "added": OLD}),
+                       ("/ui/stalwart/servers/delete", {"action": "yes", "selected": "lab"})):
         good = {"csrf": csrf_of(t.admin), "form": new_form(t.admin), **data}
         assert raw(path, {**good, "csrf": "nope"}).status_code == 403, path
         assert raw(path, {k: v for k, v in good.items() if k != "csrf"}).status_code == 403, path
@@ -724,7 +778,7 @@ def test_server_pages_have_no_inline_style_or_script(lab):
     t = lab
     add_server(t)
     for response in (t.client.get("/ui/stalwart/servers"), t.client.get("/ui/stalwart/servers/new"),
-                     t.client.get(PAGE), post(t.client, t.admin, f"{PAGE}/delete"),
+                     t.client.get(PAGE), t.client.get(f"{PAGE}/delete"),
                      post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(name="x", url="nope"))):
         assert response.status_code in (200, 400)
         assert " style=" not in response.text and no_inline_script(response.text)
@@ -733,9 +787,9 @@ def test_server_pages_have_no_inline_style_or_script(lab):
 def test_the_books_page_links_each_server_to_its_settings(lab):
     t = lab
     add_server(t)
-    text = page(t.client, "/ui/stalwart")[1]
-    assert f'<a href="{BASE}/stalwart/servers/lab">Stalwart Server “lab”</a>' in text
-    assert '<option value="servers" selected>Stalwart Servers</option>' in text  # its only Related Link
+    shown = page(t.client, "/ui/stalwart")
+    assert shown.link(URL) == f"{BASE}/stalwart/servers/lab"
+    assert shown.related == [("servers", "Stalwart Servers")]  # its only Related Link
 
 
 # ----- review fixes --------------------------------------------------------------------------
@@ -747,7 +801,7 @@ def test_a_new_address_needs_the_app_password_typed_again(lab):
     add_server(t)
     sent = len(t.fake.requests)
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(url="https://elsewhere.example.test"))
-    assert response.status_code == 400 and "For a new address, type the app password again" in text_of(response)
+    assert response.status_code == 400 and read(response).problems == {"password": views.NEW_ADDRESS}
     assert t.store.stalwart_server("lab").config.url == URL and len(t.fake.requests) == sent  # nothing sent
     # Typed again, it is saved (and sent to the new address only then).
     done = post(t.client, t.admin, f"{PAGE}/save", **save_fields(url="https://mail.example.test:8443", password=OTHER))

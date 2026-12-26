@@ -27,16 +27,18 @@ their users, its sources and contacts, and its state:</p>
 a device profile's line. The search row looks in one field: Number (international or national digits), DN,
 Partition, Display Name, User or Phone (its name or description); choose a condition, type the text, then
 Find. Clear Filter shows every directory again. Click a number to open its directory.</p>
+<p>Only a directory in the state No Line has a check box: Delete Selected deletes the ticked ones, with their sources
+and their entries, after a page that lists them.</p>
 
 <h3>Directory Configuration</h3>
 <p>The page is laid out as CUCM's Phone Configuration.</p>
 <dl>
+  <dt>Real-time Status</dt>
+  <dd>The number of contacts and sources, the last update of a source, and the lines that carry the number: those of
+    the phones, then those not in use now (an Extension Mobility login, a device profile).</dd>
   <dt>Association</dt>
   <dd>On the left: the directory's sources, in their order, as a phone's lines ("Source [1] - Clients"). Click one
     to open its page; the last entry, Add a New Source, adds one. See <a href="{{ help_url }}/sources">Sources</a>.</dd>
-  <dt>Line Directory</dt>
-  <dd>The number, the lines and the phones that carry it, and the lines not in use now (an Extension Mobility
-    login, a device profile).</dd>
   <dt>Display Name on Phone</dt>
   <dd>The name of the number's own IP Phone Service in CUCM, and of each phone's copy of it: the name the phones
     list the directory by among their Directories, 32 characters at most (see

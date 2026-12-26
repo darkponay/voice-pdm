@@ -25,6 +25,9 @@ runs.
 
 ## The pages do not open
 
+A refused page has a heading, for example "This page is not available now." Search for the sentence under it, or for
+the heading when there is no sentence.
+
 | What you see | Why | What to do |
 |---|---|---|
 | The browser finds nothing at `https://svc.example.net/` | Apache or the server is stopped | `apache2ctl configtest`, then `systemctl restart apache2` |
@@ -34,9 +37,13 @@ runs.
 | "cisco-pdm is not among the applications of this server now" | Cisco PDM was installed or upgraded a moment ago, or its product file, `/etc/cisco-apps.d/cisco-pdm.toml`, is missing or wrong | Wait a minute. If it stays, install it again, with the same link |
 | "HTTPS only." | The request did not come through Cisco PDM's Apache file for HTTPS, or that file was changed. Or Cisco PDM listens on a TCP address, and Apache's address is not in [`web.trusted_proxies`](reference.md#configuration-file) | Open `https://svc.example.net/pdm/`. If it stays, install it again, with the same link |
 | "Form refused (wrong origin)." | The address in the browser is not the one of `web.admin_base_url`: another name, or the IP address | Open the pages with the server's exact name: `cisco-apps-update --host` prints it |
-| "Form refused (expired page): reload the page and try again." | The page was opened before your last login | Load the page again |
+| "The attempted action was a violation of security protocols and will not be allowed. ..." | The page was opened before your last login | Load the page again |
+| "Form refused (expired page)." when you log out | The same | "click here", on this page, opens the About page: log out there |
+| "This form was already sent, or its page is too old: nothing was done again. ..." | A second click, or a page open for hours | Check the page as it is now, then try again if needed |
 | "The service is starting: reload the page in a minute." | CUCM has not been read yet | Wait. If it lasts: [Cisco PDM does not read CUCM](#cisco-pdm-does-not-read-cucm) |
 | "The rights cannot be checked: the list of administrators could not be read from CUCM for 15 minutes" | CUCM does not answer Cisco Apps. Your session is still there | [Cisco Apps' table on CUCM](https://github.com/darkponay/cisco-apps/blob/main/docs/troubleshoot.md#cucm) |
+| "The requested page does not exist." | The address is not one of Cisco PDM's: an old bookmark, for example | "click here", on this page, opens the About page |
+| "An error has occurred" | Cisco PDM made a mistake: its log says which one | `journalctl -u cisco-pdm -n 50 --no-pager`. Load the page again; if it stays, `systemctl restart cisco-pdm` |
 | "Not Found" at `/pdm/` | `web.admin_base_url` is empty in `/etc/cisco-pdm/config.toml`: there are no pages then | [Set it](reference.md#configuration-file), then `systemctl restart cisco-pdm` |
 | Your password is refused, nobody can log in | The login page is Cisco Apps' | [Its own table](https://github.com/darkponay/cisco-apps/blob/main/docs/troubleshoot.md#nobody-can-log-in) |
 | CUCM's images are missing | They are Cisco Apps' | [Its own table](https://github.com/darkponay/cisco-apps/blob/main/docs/troubleshoot.md#images-of-cucm) |
@@ -103,8 +110,8 @@ journalctl -u cisco-pdm --since "10 minutes ago" | grep SEP00AA00000001
    Provisioning** to **Internal**: [What the Directories button shows](setup.md#what-the-directories-button-shows).
 2. **For a line directory**: `sudo -u cisco-pdm cisco-pdm directory-sync plan --device SEP00AA00000001` says if the
    phone is still to be written, or held and why: [Held phones](#held-phones-and-services).
-3. **For an additional directory**: its page, under **CUCM Service**, lists the phones that have it. A phone just
-   subscribed shows it after **Apply Config** on the phone's page in CUCM, or a restart.
+3. **For an additional directory**: its page, under **Subscriptions in CUCM**, lists the phones that have it. A phone
+   just subscribed shows it after **Apply Config** on the phone's page in CUCM, or a restart.
 4. **During an Extension Mobility login**, the list is the device profile's. Subscribe it:
    [Extension Mobility](setup.md#extension-mobility).
 5. **The line has no number**: `sudo -u cisco-pdm cisco-pdm report` says "no +E.164 number", and why (no External Phone
@@ -173,8 +180,9 @@ the note says that they were deleted.
 | "... lines of the file were skipped." | The page gave the reasons after the import: correct the file and import it again |
 | "File refused: ..." | The file is empty, larger than 5 MB, has more than 20,000 lines, or no usable contact: [CSV files](reference.md#csv-files) |
 | "line ...: “...” is not of the form Name;Number or Name;Number;type" | Correct that line. Nothing was saved |
-| "This source was changed meanwhile by ..." | Another administrator saved it first. Compare, then **Save** again: yours replaces theirs |
-| "Request too large (at most 5 MB)." | Cut the file in two sources |
+| "Update failed. This source was changed meanwhile by ..." | Another administrator saved it first. Compare, then **Save** again: yours replaces theirs |
+| "The request is too large." | The file has more than 5 MB: cut it in two sources |
+| "... was changed since the question was shown: it was not deleted. ..." | Another administrator changed it, or its sources. The page shows it as it is now: check it, then delete it again |
 | A name is not the one of your source | An earlier source has the same number: [change their order](use.md#change-order-or-remove-a-source) |
 
 **The CUCM service of an additional directory:**
@@ -183,18 +191,22 @@ the note says that they were deleted.
 |---|---|
 | "CUCM refuses to write for the account ...: it needs the role “Standard AXL API Access”." | [CUCM setup](setup.md#the-account-and-the-lines), step 1 |
 | "CUCM is not answering yet: the operation goes on; ..." | Wait, then load the page again |
-| "No clear answer from CUCM (...): check below whether the service was published." | Look under **CUCM Service** on the same page, then **Refresh**, before you try again |
+| "No clear answer from CUCM (...): check below whether the service was published." | Click **Refresh** under **CUCM Service** on the same page, before you try again: a published service has a group of its own, **Phone Service** |
 | "This service changed in CUCM since the page was shown (name or state): nothing was written. ..." | Check the service, then try again |
+| "CUCM now has another service that opens “...”, which the question did not name: ..." | Nothing was deleted. Click **Delete** again: the question names every service |
+| "More devices are subscribed to “...” than the question said. ..." | Nothing was deleted: CUCM would restart these phones. Click **Delete** again: the question counts them |
 | "Its URL no longer opens this directory (...)" | In CUCM, put the **Service URL** shown on this page back on the service. If its new URL is the right one, use **Update Subscriptions** on the service's page |
 | "Its Service Type is not “Directories”: ...", "Its Service Category is not “XML Service”.", "Its URL is not Cisco PDM's: ..." | **Update in CUCM** puts Cisco PDM's values back |
-| "No CUCM phone service opens this directory: it is on no phone." | **Publish to CUCM** |
+| "none: no CUCM phone service opens this directory, it is on no phone" | **Publish to CUCM** |
 
 ## Settings
 
 | What you see | What to do |
 |---|---|
-| "These settings were changed meanwhile by ...: nothing was saved. ..." | Another administrator saved first: make your changes again |
-| "Settings saved (...): they will apply when Cisco PDM restarts ..." | Click **Restart Cisco PDM to Apply** |
+| "Update failed. This configuration was changed by another administrator while this page was open. ..." | The page shows their values: make your changes again |
+| "Some saved settings are not in use yet: ..." | Click **Restart Cisco PDM to Apply** |
+| "The saved settings do not give a valid configuration..." | Cisco PDM goes on with those it has. **Saved Settings That Cannot Be Used** lists the saved values: correct the fields on their page, then **Save** |
+| "Cisco PDM was not restarted: it could not start with the saved settings." | The same: correct the settings first |
 | "Cisco PDM cannot restart by itself here: ..." | `systemctl restart cisco-pdm` on the server |
 | "...: not a server of this CUCM cluster (Cisco Unified CM Administration > System > Server). ..." | Type the RisPort70 nodes as CUCM names them |
 | "These nodes cannot be used (...): ..." | Check their names, their certificates, and the service SOAP - Real-Time Service APIs on them |
@@ -313,7 +325,7 @@ installation, `WARNING:` what is still to be done.
 
 | What you see | Why | What to do |
 |---|---|---|
-| "... needs cisco-apps level 7: upgrade Cisco Apps first.", "install or upgrade cisco-apps to level 7 first" | Cisco Apps is missing, or too old. Nothing was changed | [Upgrade Cisco Apps](https://github.com/darkponay/cisco-apps/blob/main/docs/setup.md#upgrade), then install Cisco PDM again |
+| "... needs cisco-apps level 8: upgrade Cisco Apps first.", "install or upgrade cisco-apps to level 8 first" | Cisco Apps is missing, or too old. Nothing was changed | [Upgrade Cisco Apps](https://github.com/darkponay/cisco-apps/blob/main/docs/setup.md#upgrade), then install Cisco PDM again |
 | "CUCM must work in cisco-apps first (above): without it, the phones would lose their directories. Nothing was changed" | The new version cannot read CUCM with the settings of Cisco Apps | Correct **System > CUCM Settings** on Cisco Apps Administration, then install again |
 | "CUCM is not set up yet on Cisco Apps Administration: until then the phones have no directory" | It is installed, but Cisco Apps does not know CUCM yet | Set CUCM up on Cisco Apps Administration |
 | "Cisco PDM is installed for ... (web.admin_base_url in ...), not ...: to move it, edit web.admin_base_url there first" | The installer was run by hand with another `--host` | Leave `--host` out. To change the name: [Configuration file](reference.md#configuration-file) |

@@ -1,9 +1,10 @@
 """“Manual Entries”: a directory's entries typed on the config page (or given to the CLI)."""
 
-import html
 import logging
 
 import pytest
+from ciscoapps_client import texts
+from ciscoapps_client.reading import read
 
 from ciscopdm import cli
 from ciscopdm.contacts import Contact
@@ -12,7 +13,16 @@ from ciscopdm.sources.manual import ManualError, parse_manual
 from ciscopdm.store import SourceChanged, Store
 from tests.conftest import K1
 from tests.test_cli import make, run
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    ORIGIN,
+    after,
+    csrf_of,
+    login,
+    new_form,
+    page,
+    web,
+)
 
 TEXT = """Nom;Numéro
 SAMU;15
@@ -94,19 +104,27 @@ def post(client, admin, path, **data):
                        files={"file": ("", b"", "application/octet-stream")}, headers=ORIGIN)
 
 
+def typed_text(shown):
+    """The text in the box, as it was typed."""
+    return shown.root.first("textarea", id="text").text_as_is.removeprefix("\n")
+
+
 def test_an_admin_types_a_directory(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
-    form = html.unescape(client.get("/ui/n/33140000101/src/new?kind=manual").text)
-    assert '<textarea id="text" name="text"' in form and 'name="file"' not in form and "Manual Entries" in form
+    form = page(client, "/ui/n/33140000101/src/new", kind="manual")
+    assert form.values["Source Type"].startswith("Manual Entries") and typed_text(form) == ""
+    assert form.root.first("input", type="file") is None
+    assert "One per line: Name;Number, or Name;Number;type (mobile, home or work)." in form.groups["Source Configuration"].text
     done = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", name="Urgences", text=TEXT)
     (source,) = state.store.sources("+33140000101")
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/src/{source.id}"
     assert (source.kind, source.label, source.contacts, source.owner) == ("manual", "Urgences", 4, "gbernard")
-    page = html.unescape(client.get(f"/ui/src/{source.id}").text)
-    assert "Source “Urgences” added: 4 entries" in page and "Manual Entries" in page
-    assert ">Nom;Numéro\nSAMU;15\nAccueil;7000" in page and '<input type="hidden" name="revision" value="0">' in page
-    assert "<td>Accueil</td>" in page and 'name="file"' not in page
+    shown = after(client, done)
+    assert shown.status == [("info", texts.ADDED)] and shown.values["Contacts"] == "4"
+    assert shown.values["Source Type"] == "Manual Entries" and dict(shown.form("pageform")[2])["revision"] == "0"
+    assert typed_text(shown).startswith("Nom;Numéro\nSAMU;15\nAccueil;7000")
+    assert "Accueil" in shown.groups["Source Contacts"].text and shown.root.first("input", type="file") is None
     unnamed = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", text="Police;17")
     assert unnamed.status_code == 303 and state.store.sources("+33140000101")[1].label == "Manual Entries"
 
@@ -116,14 +134,16 @@ def test_lines_to_correct_keep_the_text_and_save_nothing(web):  # noqa: F811
     login(client)
     typed = "SAMU;15\nMartin;01 23 45 67 89;fax\nPierre;abc"
     refused = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", name="Urgences", text=typed)
-    page = html.unescape(refused.text)
+    shown = read(refused)
     assert refused.status_code == 400 and state.store.sources("+33140000101") == []
-    assert "2 lines to correct (under the text): nothing was saved." in page
-    assert "line 2: unknown type “fax” (mobile, home or work)" in page
-    assert "line 3: “abc” is not a phone number" in page
-    assert f">{typed}</textarea>" in page and 'value="Urgences"' in page  # as typed, to correct
+    ((kind, line),) = shown.status
+    assert kind == "error" and "2 lines to correct (under the text): nothing was saved." in line
+    under = [div.text for div in shown.root.first("div", id="text-problem").all("div")]
+    assert under[-2:] == ["line 2: unknown type “fax” (mobile, home or work)", "line 3: “abc” is not a phone number"]
+    assert typed_text(shown) == typed and shown.values["Source Name"] == "Urgences"  # as typed, to correct
+    assert shown.focus == "text"
     empty = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", text="  \n")
-    assert empty.status_code == 400 and "Type at least one entry" in html.unescape(empty.text)
+    assert empty.status_code == 400 and "Type at least one entry" in read(empty).problems["text"]
 
 
 def test_long_texts_get_through_the_form_and_limits_are_said(web):  # noqa: F811
@@ -134,7 +154,7 @@ def test_long_texts_get_through_the_form_and_limits_are_said(web):  # noqa: F811
     assert state.store.sources("+33140000101")[0].contacts == 1500
     too_many = "\n".join(f"P{i};{7000 + i}" for i in range(manual.MAX_LINES + 1))
     response = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", text=too_many)
-    assert response.status_code == 400 and f"more than {manual.MAX_LINES} lines" in html.unescape(response.text)
+    assert response.status_code == 400 and f"more than {manual.MAX_LINES} lines" in read(response).problems["text"]
 
 
 def test_editing_replaces_the_entries_and_renaming_alone_keeps_them(web):  # noqa: F811
@@ -146,16 +166,17 @@ def test_editing_replaces_the_entries_and_renaming_alone_keeps_them(web):  # noq
     post(client, admin, save, name="Urgences", text="SAMU;15\nPolice;17", revision="0", dir="+33140000101")
     source = state.store.source(source.id)
     assert source.contacts == 2 and source.settings["rev"] == 1
-    assert "Source “Urgences” saved: 2 entries" in html.unescape(client.get(f"/ui/src/{source.id}").text)
+    shown = page(client, f"/ui/src/{source.id}")  # nobody looked at it since it was added
+    assert shown.status == [("info", texts.ADDED), ("info", texts.UPDATED)] and shown.values["Contacts"] == "2"
     post(client, admin, save, name="Numéros d'urgence", text="SAMU;15\nPolice;17", revision="1")
     source = state.store.source(source.id)
     assert source.label == "Numéros d'urgence" and source.contacts == 2  # the entries did not change
     assert source.settings["rev"] == 2  # a rename is a save too: a stale page cannot undo it
-    post(client, admin, save, name="Numéros d'urgence", text="SAMU;15\r\nPolice;17\r\n", revision="1")
-    shown = html.unescape(client.get(f"/ui/src/{source.id}").text)
-    assert "Update successful" in shown and "Nothing changed." in shown
+    assert page(client, f"/ui/src/{source.id}").status == [("info", texts.UPDATED)]
+    same = post(client, admin, save, name="Numéros d'urgence", text="SAMU;15\r\nPolice;17\r\n", revision="1")
+    assert after(client, same).status == [("info", texts.NO_CHANGE)]
     bad = post(client, admin, save, name="Numéros d'urgence", text="SAMU;15\nPolice;dix-sept", revision="1")
-    assert bad.status_code == 400 and "line 2: “dix-sept”" in html.unescape(bad.text)
+    assert bad.status_code == 400 and "line 2: “dix-sept”" in read(bad).problems["text"]
     assert state.store.source(source.id).contacts == 2  # nothing saved
 
 
@@ -168,10 +189,10 @@ def test_a_save_over_another_admins_newer_one_is_refused_but_keeps_the_text(web)
     state.store.update_source(source.id, settings=manual.settings_for("Pompiers;18"), contacts=[Contact("Pompiers", "18", False)],
                               revision=0, by="axlReader")
     late = post(client, admin, f"/ui/src/{source.id}/save", name="Urgences", text="SAMU;15\nPolice;17", revision="0")
-    page = html.unescape(late.text)
-    assert late.status_code == 409 and "changed meanwhile by axlReader" in page
-    assert ">SAMU;15\nPolice;17</textarea>" in page and '<input type="hidden" name="revision" value="1">' in page
-    assert "<td>Pompiers</td>" in page  # the other admin's entries, listed below
+    shown = read(late)
+    assert late.status_code == 409 and "changed meanwhile by axlReader" in shown.status[0][1]
+    assert typed_text(shown) == "SAMU;15\nPolice;17" and dict(shown.form("pageform")[2])["revision"] == "1"
+    assert "Pompiers" in shown.groups["Source Contacts"].text  # the other admin's entries, listed below
     assert state.store.source_contacts(source.id)[1] == [Contact("Pompiers", "18", False)]
     again = post(client, admin, f"/ui/src/{source.id}/save", name="Urgences", text="SAMU;15\nPolice;17", revision="1")
     assert again.status_code == 303 and state.store.source(source.id).contacts == 2  # knowingly replaced
@@ -183,18 +204,17 @@ def test_a_shared_directory_logs_what_changed_and_flags_premium_numbers(web, cap
     login(client)
     with caplog.at_level(logging.INFO, logger="ciscopdm.web.views"):
         done = post(client, admin, f"/ui/s/{K1}/src/new", kind="manual", text="Voyance;08 99 23 45 67\nPlombier;04 72 00 00 00")
-    page = html.unescape(client.get(done.headers["location"].replace(BASE, "/ui")).text)
-    assert "1 premium-rate number in this text" in page
+    assert "1 premium-rate number in this text" in " ".join(text for _, text in after(client, done).status)
     assert any("changed additional directory" in r.getMessage() and "+33899234567" in r.getMessage() for r in caplog.records)
 
 
 def test_the_type_comes_first(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
-    page = html.unescape(client.get("/ui/n/33140000101/src/new?kind=nope").text)
-    assert ">Next<" in page and "<textarea" not in page
+    shown = page(client, "/ui/n/33140000101/src/new", kind="nope")
+    assert shown.toolbar == ["Next"] and shown.root.first("textarea") is None
     refused = post(client, admin, "/ui/n/33140000101/src/new", name="X", text="SAMU;15")
-    assert refused.status_code == 400 and "Choose the source's type" in html.unescape(refused.text)
+    assert refused.status_code == 400 and read(refused).problems == {"kind": texts.required("Source Type")}
 
 
 # ----- command line -------------------------------------------------------------------
@@ -272,7 +292,7 @@ def test_a_refused_text_sent_twice_is_shown_again_and_a_good_one_saved_once(web)
         response = client.post("/ui/n/33140000101/src/new", headers=ORIGIN,
                                data={"csrf": csrf_of(admin), "form": token, "kind": "manual", "text": "Pierre;abc"},
                                files={"file": ("", b"", "application/octet-stream")})
-        assert response.status_code == 400 and ">Pierre;abc</textarea>" in html.unescape(response.text)
+        assert response.status_code == 400 and typed_text(read(response)) == "Pierre;abc"
     for _ in range(2):  # corrected and double-clicked: saved once
         response = client.post("/ui/n/33140000101/src/new", headers=ORIGIN,
                                data={"csrf": csrf_of(admin), "form": token, "kind": "manual", "text": "Pierre;7001"},
@@ -286,7 +306,7 @@ def test_a_bad_revision_is_a_conflict_not_a_crash(web):  # noqa: F811
     login(client)
     post(client, admin, "/ui/n/33140000101/src/new", kind="manual", name="Urgences", text="SAMU;15")
     (source,) = state.store.sources("+33140000101")
-    for bad in ("²", "1" * 5000, "-1", ""):
+    for bad in ("²", "9" * 18, "9" * 30, "1" * 5000, "-1", ""):
         response = post(client, admin, f"/ui/src/{source.id}/save", name="Urgences", text="Police;17", revision=bad)
         assert response.status_code == 409, bad
     assert state.store.source(source.id).contacts == 1
@@ -306,7 +326,6 @@ def test_a_text_over_the_limit_gets_the_pages_own_refusal(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
     response = post(client, admin, "/ui/n/33140000101/src/new", kind="manual", text="x" * (manual.MAX_CHARS + 1))
-    assert response.status_code == 400 and f"more than {manual.MAX_CHARS} characters" in html.unescape(response.text)
-    form = html.unescape(client.get("/ui/n/33140000101/src/new?kind=manual").text)
-    textarea = form[form.index("<textarea"):form.index("</textarea>")]
-    assert "maxlength" not in textarea  # a browser would cut a long paste without a word
+    assert response.status_code == 400 and f"more than {manual.MAX_CHARS} characters" in read(response).problems["text"]
+    form = page(client, "/ui/n/33140000101/src/new", kind="manual")
+    assert "maxlength" not in form.root.first("textarea", id="text").attrs  # a browser would cut a long paste without a word

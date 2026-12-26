@@ -16,7 +16,6 @@ from jinja2 import nodes
 
 from ciscopdm.plural import plural
 from ciscopdm.store import MIGRATIONS, Store
-from ciscopdm.web.onlinehelp import HELP_DIR
 from tests.test_store import replay
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "ciscopdm"
@@ -34,7 +33,7 @@ def test_the_translation_layer_is_gone():
 def test_the_online_help_is_in_english_only():
     # One language: the topics are help/<topic>.html, with no folder per language (no en, fr, de or es).
     # The folder's contents: tests/test_help.py (test_every_topic_is_a_template_of_help).
-    assert HELP_DIR == "help"
+    assert (TEMPLATES / "help").is_dir() and not [p for p in (TEMPLATES / "help").iterdir() if p.is_dir()]
 
 
 def called(tree: ast.AST) -> list[tuple[str, int]]:

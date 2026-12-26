@@ -2,7 +2,6 @@
 
 import asyncio
 import dataclasses
-import html
 import logging
 import time
 
@@ -205,7 +204,7 @@ def test_the_directory_page_says_who_may_open_it(tmp_path):
     from ciscoapps_client.testing import FakeCiscoApps
 
     from ciscopdm.web.views import AdminViews
-    from tests.test_web import browser, login, web_state
+    from tests.test_web import browser, login, page, web_state
 
     fake = FakeCiscoApps("cisco-pdm")
     state = web_state(tmp_path, fake)
@@ -213,12 +212,11 @@ def test_the_directory_page_says_who_may_open_it(tmp_path):
     key = shared(state)
     publish(state, key, PHONE)
     login(client)
-    page = html.unescape(client.get(f"/ui/s/{key}").text)
-    assert "Opened By:</th><td>these phones only: Cisco PDM refuses the others" in page
-    assert "read again every 10 minutes, and when a phone is refused, at most once a minute" in page
+    assert page(client, f"/ui/s/{key}").values["Opened By"] == "these phones only: Cisco PDM refuses the others"
+    assert "when a phone is refused, at most once a minute" in page(client, "/ui/help/shared-directories").root.text
     state.cfg = dataclasses.replace(state.cfg, phones=dataclasses.replace(state.cfg.phones, check_subscriptions=False))
-    page = html.unescape(client.get(f"/ui/s/{key}").text)
-    assert "the subscription check is disabled" in page
+    opened = page(client, f"/ui/s/{key}").values["Opened By"]
+    assert "any registered phone" in opened and "Check Subscriptions is off" in opened
     state.store.close()
 
 

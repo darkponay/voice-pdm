@@ -1,10 +1,10 @@
 """Step 12: “CUCM Users”, a source Cisco PDM computes from CUCM's end users."""
 
 import asyncio
-import html
 import logging
 
 import pytest
+from ciscoapps_client.reading import read
 
 from ciscopdm import cli
 from ciscopdm.cucm.catalog import catalog_from_rows
@@ -12,10 +12,20 @@ from ciscopdm.phone.index import page_rows
 from ciscopdm.phone.texts import kind_names
 from ciscopdm.sources import generated
 from ciscopdm.sources.generated import build_users, users_settings
+from ciscopdm.web import views
 from tests.test_catalog import line
 from tests.test_cli import make, run
 from tests.test_phone import make_state
-from tests.test_web import ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_lines import boxes, cells
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    ORIGIN,
+    after,
+    csrf_of,
+    login,
+    new_form,
+    page,
+    web,
+)
 
 NUMBER = "+33140000101"
 
@@ -179,7 +189,10 @@ def test_the_job_reads_the_users_and_computes_the_source(tmp_path):
 
 
 def post(client, admin, path, **data):
-    fields = {"csrf": csrf_of(admin), "form": new_form(admin), **data}
+    """The form as the page sends it: the marker of each box too."""
+    fields = {"csrf": csrf_of(admin), "form": new_form(admin), "all-ldap": "0", "local": "0", "partition": "", "fixes": "", **data}
+    for name in ("ldap", "number"):
+        fields[name] = ["", *fields.get(name, ())]
     return client.post(path, data=fields, headers=ORIGIN, files={"file": ("", b"", "application/octet-stream")})
 
 
@@ -192,23 +205,25 @@ def ready(web):  # noqa: F811
 
 def test_the_form_lists_ldap_directories_numbers_and_examples(web):  # noqa: F811
     client, state, admin = ready(web)
-    page = html.unescape(client.get("/ui/n/33140000101/src/new?kind=cucm_users").text)
-    assert "LDS-A (3 active users)" in page and "LDS-C (0 active users)" in page
-    assert "Local users, not from LDAP (1 active)" in page
-    assert 'name="number" value="telephone"  checked' in page and "Home Number (personal number)" in page
-    assert "Personal numbers: readable" not in page  # nothing personal ticked
-    assert "<td>{department}</td><td>the department (Department)</td><td>Accueil</td>" in page
-    assert "{lastname} {firstname}\n{displayname}\n{userid}</textarea>" in page
+    shown = page(client, "/ui/n/33140000101/src/new", kind="cucm_users")
+    offered = {value: text for value, (text, _on) in boxes(shown, "ldap").items()}
+    assert offered["LDS-A"] == "LDS-A (3 active users)" and offered["LDS-C"] == "LDS-C (0 active users)"
+    assert shown.values["Local users, not from LDAP (1 active)"] == "No"
+    numbers = boxes(shown, "number")
+    assert numbers["telephone"][1] and numbers["homephone"] == ("Home Number (personal number)", False)
+    assert views.PERSONAL in shown.groups["Source Configuration"].text  # before one is ticked
+    assert ["{department}", "the department (Department)", "Accueil"] in cells(shown, "Available Fields")
+    assert shown.root.first("textarea", id="names").text_as_is.strip() == "{lastname} {firstname}\n{displayname}\n{userid}"
 
 
 def test_personal_numbers_are_warned_about_previewed_and_logged(web, caplog):  # noqa: F811
     client, state, admin = ready(web)
     form = {"kind": "cucm_users", "name": "Équipe", "ldap": ["LDS-A"], "number": ["telephone", "mobile"],
             "names": "{lastname} {firstname}", "dial": "dn"}
-    shown = html.unescape(post(client, admin, "/ui/n/33140000101/src/new", action="preview", **form).text)
-    assert "Personal numbers: readable on every phone that can open this directory." in shown
-    assert "<td>Dupont Jean (mob)</td><td>+33612345678</td><td>jdupont</td><td>Mobile Number</td><td>LDS-A</td>" in shown
-    assert "2 users kept, 3 numbers, 1 inactive one left out, 1 without a number" in shown
+    shown = read(post(client, admin, "/ui/n/33140000101/src/new", action="preview", **form))
+    assert "Personal numbers are readable on every phone that can open this directory." in shown.root.text
+    assert ["Dupont Jean (mob)", "+33612345678", "jdupont", "Mobile Number", "LDS-A"] in cells(shown, "Preview")
+    assert "2 users kept, 3 numbers, 1 inactive one left out, 1 without a number" in shown.groups["Preview"].text
     assert state.store.sources(NUMBER) == []
     with caplog.at_level(logging.WARNING, logger="ciscopdm"):
         saved = post(client, admin, "/ui/n/33140000101/src/new", action="save", **form)
@@ -216,8 +231,8 @@ def test_personal_numbers_are_warned_about_previewed_and_logged(web, caplog):  #
     (source,) = state.store.sources(NUMBER)
     assert source.kind == "cucm_users" and source.contacts == 3
     assert any("switched on personal numbers (mobile)" in r.getMessage() for r in caplog.records)
-    page = html.unescape(client.get(f"/ui/src/{source.id}").text)
-    assert "Read CUCM Again" in page and 'value="LDS-A" form="pageform" checked' in page
+    shown = after(client, saved)
+    assert "Read CUCM Again" in shown.values["Updated"] and boxes(shown, "ldap")["LDS-A"][1]
     state.index = state._build_index()
     assert {(e.shown(kind_names("fr")), e.telephone) for e in state.index.list(NUMBER)} == {
         ("Dupont Jean (pro)", "+33140007101"), ("Dupont Jean (mob)", "+33612345678"), ("Martin Marie", "7103")}
@@ -227,13 +242,13 @@ def test_the_source_page_edits_users_with_its_revision(web):  # noqa: F811
     client, state, admin = ready(web)
     sid = add_users(state)
     asyncio.run(state.refresh_sources())
-    done = post(client, admin, f"/ui/src/{sid}/save", name="Équipe", action="save", all_ldap="1", local="1",
+    done = post(client, admin, f"/ui/src/{sid}/save", name="Équipe", action="save", **{"all-ldap": "1"}, local="1",
                 number=["telephone"], names="{lastname} {firstname}\n{displayname}", dial="dn", revision="0", dir=NUMBER)
     assert done.status_code == 303 and state.store.source(sid).contacts == 3  # + the room, a local user
     assert state.store.source(sid).settings["ldap"] == "all"
     refused = post(client, admin, f"/ui/src/{sid}/save", name="Équipe", action="save", number=["telephone"],
                    names="{lastname}", dial="dn", revision="1", dir=NUMBER)
-    assert refused.status_code == 400 and "Check at least one LDAP directory" in html.unescape(refused.text)
+    assert refused.status_code == 400 and "Check at least one LDAP directory" in read(refused).problems["ldap"]
     late = post(client, admin, f"/ui/src/{sid}/save", name="Équipe", action="save", ldap=["LDS-A"], number=["telephone"],
                 names="{lastname}", dial="dn", revision="0", dir=NUMBER)
     assert late.status_code == 409
@@ -291,7 +306,7 @@ def test_without_lines_the_partitions_do_not_change_names():
 def test_the_form_shows_the_catalog_the_request_read(web):  # noqa: F811
     client, state, _, admin = web
     state.catalog = catalog_from_rows((), lines_read=False, users_read=False)  # the job's, poorer
-    values = {**__import__("ciscopdm.web.views", fromlist=["x"]).GENERATED_DEFAULTS["cucm_users"], "ldap": ["LDS-A"]}
+    values = {**views.GENERATED_DEFAULTS["cucm_users"], "ldap": ["LDS-A"]}
     context = admin._gen_context("cucm_users", NUMBER, values, catalog=CATALOG)
     assert context["ready"] and ("LDS-A", 3, True, False) in context["ldap"]
 

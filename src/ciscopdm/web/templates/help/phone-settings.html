@@ -1,71 +1,13 @@
 <h2>Phone Settings</h2>
 <p>System > Phone Settings sets how the phones reach Cisco PDM, which phones may use it, how they show and
-dial the entries, and how often the directory sync job runs and may write one phone. The page works as every
-settings page (Save, Value, Restart Cisco PDM to Apply): see
-<a href="{{ help_url }}/settings-pages">How the Settings Pages Work</a>.</p>
+dial the entries, and how often the directory sync job runs and may write one phone. The buttons are the same on every
+settings page: see <a href="{{ help_url }}/settings-pages">How the Settings Pages Work</a>.</p>
+{%- import "ciscoapps/fields.html" as kit with context %}
+{%- for legend, fields in groups %}
 
-<h3>Fields</h3>
-<dl>
-  <dt>Cisco PDM Address for Phones (required)</dt>
-  <dd>The address through which the phones reach Cisco PDM, usually in http://, for example
-    <code>http://server.example.net/pdm</code>. It is the start of every service URL Cisco PDM gives to
-    CUCM (each additional directory's and each line directory's: see
-    <a href="{{ help_url }}/line-services">Directory Sync Jobs</a>).</dd>
-  <dt>Country of National Numbers (required)</dt>
-  <dd>The country of numbers written without a country code, like 01 23 45 67 89: a two-letter code (FR, BE,
-    CH…). Imported numbers are stored in the international format (+E.164).</dd>
-  <dt>Default Screen Language</dt>
-  <dd>The language of Cisco PDM's screens on the phones whose User Locale in CUCM is in a language other than
-    English, French, German or Spanish, and on every phone before Cisco PDM has read CUCM. Every other phone
-    follows its User Locale: see <a href="#screen-language">The phones' language</a>.</dd>
-  <dt>Dial Format</dt>
-  <dd>How the phone dials a number from a directory: in the international format (+33123456789, when CUCM
-    routes "+" numbers), or the outside prefix then the national number.</dd>
-  <dt>Outside Prefix</dt>
-  <dd>Dialed before the national number with the dial format "Outside prefix" (often 0).</dd>
-  <dt>Check Subscriptions</dt>
-  <dd>Yes: an additional directory opens only on the phones subscribed to its IP Phone Service in CUCM (or on every
-    phone, with Enterprise Subscription). No: any registered phone that has its address may open it.</dd>
-  <dt>Device Name Prefixes</dt>
-  <dd>The device name beginnings allowed on Cisco PDM's screens: SEP for desk phones. Jabber devices are refused:
-    their IP address does not identify anyone. The directory sync writes to these phones only.</dd>
-  <dt>Directory Sync Interval (Minutes)</dt>
-  <dd>The time between two passes of the directory sync job, from the end of one pass to the start of the next
-    (from 1 to 60, 10 by default): see <a href="{{ help_url }}/line-services">Directory Sync Jobs</a>. A pass that
-    ended with work left (its 50 writes, or its 15 minutes) is followed at once, whatever it is. It sets when the
-    passes come, and nothing else: the job's safety spacings stay the same whatever the interval. A removal is
-    written only once 3 passes at least 10 minutes apart planned it (20 minutes at the earliest: usually 20 to 30
-    minutes after the change with the default interval, two to three intervals with a longer one); two writes of
-    a phone are at least 60 minutes apart; a pass ends after 15 minutes; phones that are not registered are written
-    3 every 10 minutes at most; and a started job whose last turn is more than 24 hours old stops. A shorter interval reads CUCM more often (each pass reads the lines and the
-    services). A new value applies after Restart Cisco PDM to Apply.</dd>
-  <dt>Directory Sync Writes per Phone (24 Hours)</dt>
-  <dd>How many times in 24 hours the directory sync job may write one phone's services (from 1 to 24, 2 by
-    default). Each write restarts the phone, and two writes of a phone are at least 60 minutes apart. Beyond it,
-    the phone is left alone until the next Start Processing on <a href="{{ help_url }}/line-services">Directory
-    Sync Jobs</a>: something undoes Cisco PDM's writes (Self Care, a change in CUCM, a directory renamed again, or
-    a bug). It limits the job
-    only: the writes of <code>cisco-pdm directory-sync apply</code> and <code>restore</code> are not counted, but
-    the job writes no phone within 60 minutes of them. A new value applies after Restart Cisco PDM to Apply, and
-    frees no phone already left alone: Start Processing does.</dd>
-  <dt>Devices Left Out of Directory Sync</dt>
-  <dd>The CUCM device names that the directory sync never writes, one per line or separated by
-    commas (for example phones that cannot load a new configuration). Each name has 1 to 50 characters:
-    letters, digits, ".", "_" and "-"; case does not matter, and it is kept in upper case. Empty by default.
-    Neither the job nor <code>cisco-pdm directory-sync apply</code> subscribes, unsubscribes or rewrites a device
-    listed here, and <code>restore</code> refuses it: its changes are held, and listed in Held Items on
-    <a href="{{ help_url }}/line-services">Directory Sync Jobs</a> until this setting changes. Its number still gets its
-    service. Its subscriptions stay as they are, and Cisco PDM removes a service only once no device has a row of it:
-    a line directory's service that a device listed here is subscribed to is not removed while it is listed (its removal
-    waits, "1 subscription remains"). A new list applies after Restart Cisco PDM to Apply; until then,
-    <code>apply</code> and <code>restore</code> refuse to start (saved settings not applied yet).</dd>
-  <dt>Phones Through MRA</dt>
-  <dd>Requests from phones through Mobile and Remote Access (Expressway), on which the IP address check cannot be
-    done: rejected, or accepted without checking the IP address (weaker).</dd>
-  <dt>Expressway-C Addresses</dt>
-  <dd>The internal IP addresses of the Expressway-C servers, one per line: requests that come from them go
-    through MRA.</dd>
-</dl>
+<h3>{{ legend }}</h3>
+{{ kit.descriptions(fields) }}
+{%- endfor %}
 
 <h3>What phones are accepted</h3>
 <p>Cisco PDM answers a phone only from the IP address CUCM shows it registered with (read through RisPort70),

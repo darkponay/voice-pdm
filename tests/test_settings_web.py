@@ -1,9 +1,9 @@
 """The settings pages (System > CUCM Refresh Settings, Phone Settings): every setting of
-config.PAGE_SETTINGS with its value and its origin (“database” or “default”), checked as at start, new
-RisPort70 nodes tested live before anything is saved, only what changed written, “Revert to the Default
-Value”, a page saved over newer settings refused (409), and “Restart Cisco PDM to Apply”, which keeps
-the login. CUCM's settings, the administrators and the time zone are cisco-apps'. Every response and
-log record is searched for CUCM's password."""
+config.PAGE_SETTINGS with its value and its suggested value, checked as at start, new RisPort70 nodes tested
+live before anything is saved, only what changed written, a value equal to its default taken out of the
+database, “Set to Default” (which saves nothing), a page saved over newer settings refused (409), “Settings to
+Apply”, and “Restart Cisco PDM to Apply”, which keeps the login. CUCM's settings, the administrators and the
+time zone are cisco-apps'. Every response and log record is searched for CUCM's password."""
 
 from __future__ import annotations
 
@@ -15,15 +15,17 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from ciscoapps_client import forms, texts
+from ciscoapps_client.reading import read
 from ciscoapps_client.testing import FakeCiscoApps
 from starlette.testclient import TestClient
 
 from ciscopdm import cli
-from ciscopdm.config import PAGE_SETTINGS
+from ciscopdm.config import PAGE_SETTINGS, ConfigError
 from ciscopdm.cucm import soap
 from ciscopdm.server import State
 from ciscopdm.store import Store
-from ciscopdm.web import settings
+from ciscopdm.web import fields, settings
 from ciscopdm.web.views import AdminViews
 from tests.conftest import SHARED
 from tests.test_web import BASE, LOGIN, ORIGIN, browser, login
@@ -76,13 +78,18 @@ def words(response):
 
 
 def status_box(response):
-    text = text_of(response)
-    start = text.index("<legend>Status</legend>")
-    return text[start:text.index("</fieldset>", start)]
+    """What the Status box says, its lines one after the other."""
+    return " ".join(text for _kind, text in read(response).status)
 
 
 def under_a_field(response, message):
-    return re.search(r'<ul class="problems"><li>[^<]*' + re.escape(message), text_of(response)) is not None
+    return any(message in problem for problem in read(response).problems.values())
+
+
+def waiting(response):
+    """“Settings to Apply”: [(setting, value in use, saved value)], or None without this group."""
+    group = read(response).groups.get("Settings to Apply")
+    return None if group is None else [tuple(td.text for td in tr.all("td")) for tr in group.all("tr") if tr.all("td")]
 
 
 def config_file(tmp_path):
@@ -144,27 +151,15 @@ def site(tmp_path, monkeypatch, caplog):
     store.close()
 
 
-def form_of(response):
-    """What a browser would send with “Save”: the page form's fields as shown."""
-    page = response.text
-    start = page.index('<form method="post" action="')
-    start = page.index('id="pageform"', start)
-    inner = page[start:page.index("</form>", start)]
+def form_of(response, form="pageform"):
+    """What a browser would send with “Save”: the fields of the page's form as shown, {name: text} (a list for a name that
+    is sent several times, as a check box with the field that says that it was there)."""
     data: dict[str, object] = {}
-    for tag in re.findall(r"<input [^>]*>", inner) + re.findall(r'<input [^>]*form="pageform"[^>]*>', page):
-        name = re.search(r'name="([^"]+)"', tag)
-        if name is None or 'type="checkbox"' in tag and " checked" not in tag:
-            continue
-        value = re.search(r'value="([^"]*)"', tag)
-        data[name.group(1)] = html.unescape(value.group(1)) if value else ""
-    for name, options in re.findall(r'<select id="[^"]+" name="([^"]+)" form="pageform"[^>]*>(.*?)</select>', page,
-                                    re.S):
-        chosen = re.search(r'<option value="([^"]*)" selected>', options)
-        data[name] = chosen.group(1) if chosen else re.search(r'<option value="([^"]*)"', options).group(1)
-    for name, text in re.findall(r'<textarea id="[^"]+" name="([^"]+)"[^>]*form="pageform"[^>]*>(.*?)</textarea>',
-                                 page, re.S):
-        data[name] = html.unescape(text)
-    data.pop("action", None)
+    for name, value in read(response).form(form)[2]:
+        if name not in data:
+            data[name] = value
+        else:
+            data[name] = [*([data[name]] if isinstance(data[name], str) else data[name]), value]
     return data
 
 
@@ -175,21 +170,15 @@ def save(t, page, **changes):
     return t.client.post(f"/ui/settings/{page}/save", data={**form_of(shown), **changes}, headers=ORIGIN)
 
 
-def menu_of(text):
-    return text[text.index('<nav class="menubar"'): text.index("</nav>")]
-
-
 # ----- the menu and the pages ----------------------------------------------------------------------
 
 
 def test_the_system_menu_offers_the_two_settings_pages(site):
-    page = site.client.get("/ui/n/").text
-    menu = menu_of(page)
-    assert len(re.findall(r'class="navbutton"', menu)) == 3  # System, Directory, Help
-    system = menu[menu.index(">System<"):]
+    menus = read(site.client.get("/ui/n/")).menus
+    assert list(menus) == ["System", "Directory", "Help"]
     for path, label in (("/settings/cucm", "CUCM Refresh Settings"), ("/settings/phones", "Phone Settings"),
                         ("/stalwart/servers", "Stalwart Servers")):
-        assert f'<a href="{BASE}{path}">{label}</a>' in system, label
+        assert (label, BASE + path) in menus["System"], label
 
 
 def test_what_cisco_apps_sets_has_no_page_here(site):
@@ -198,7 +187,8 @@ def test_what_cisco_apps_sets_has_no_page_here(site):
         assert site.client.get(path).status_code == 404, path
     page = site.client.get("/ui/settings/cucm").text
     assert 'type="password"' not in page and "CUCM Publisher" not in page
-    assert "Cisco Apps Administration" in page  # where they are
+    # Where they are: the page's topic of the online help.
+    assert "Cisco Apps Administration" in words(site.client.get("/ui/help/cucm-refresh"))
 
 
 def test_every_setting_is_on_one_page():
@@ -206,24 +196,40 @@ def test_every_setting_is_on_one_page():
     assert sorted(keys) == sorted(PAGE_SETTINGS) and len(keys) == len(set(keys))
 
 
-def test_each_page_shows_its_settings_values_and_origins(site):
+def suggested(response, name):
+    """The “Suggested Value” beside the field with this name."""
+    field = read(response).root.first(id=name)
+    row = field.parent
+    while row.tag != "tr":
+        row = row.parent
+    return row.all("td")[-1].text
+
+
+def test_each_page_shows_its_settings_their_values_and_the_suggested_ones(site):
     cucm = site.client.get("/ui/settings/cucm")
-    text = words(cucm)
-    assert cucm.status_code == 200 and "RisPort70 Nodes" in text and "Settings to Apply" not in text
-    assert re.search(r"RisPort70 Nodes .*?Value: default", text)
-    phones = site.client.get("/ui/settings/phones")
-    text = words(phones)
-    assert 'value="http://svc.example.test/pdm"' in phones.text
-    assert re.search(r"Cisco PDM Address for Phones .*?Value: database \(set \S+ \S+ \S+ by axladmin\)", text)
-    assert "Default Screen Language" in text and "Settings to Apply" not in text  # nothing saved since the start
+    page = read(cucm)
+    assert (page.title, page.status) == ("CUCM Refresh Settings", [("info", "Status: Ready")])
+    assert list(page.groups) == ["Phone and Line Information", "Registration Settings"]
+    assert page.toolbar == page.bottom == ["Save", "Set to Default"]
+    assert page.values["RisPort70 Nodes"] == "" and page.values["A User's Phones"] == "Either one"
+    assert suggested(cucm, "cucm-inventory-refresh-seconds") == page.values["Phone and Line Refresh (seconds)"]
+    shown = site.client.get("/ui/settings/phones")
+    page = read(shown)
+    assert (page.title, page.status) == ("Phone Settings", [("info", "Status: Ready")])
+    assert list(page.groups) == [
+        "Phone Service Information", "Screen Settings", "Dialing Settings", "Access Settings", "Directory Sync Settings",
+        "Mobile and Remote Access Settings"]
+    assert page.values["Cisco PDM Address for Phones"] == "http://svc.example.test/pdm"
+    assert page.values["Default Screen Language"] == "French" and suggested(shown, "phones-language") == "English"
+    assert waiting(shown) is None and page.toolbar == ["Save", "Set to Default"]  # nothing saved since the start
     site.store.set_settings({"phones.language": "en"}, by="dlee")
     again = site.client.get("/ui/settings/phones")
-    text = words(again)
-    assert re.search(r"Default Screen Language .*?Value: database \(set \S+ \S+ \S+ by dlee\)", text)
-    assert "in use until the restart: French" in text  # the running service still has the old value
-    assert "Revert to the Default Value (the default: English)" in text
-    assert re.search(r'<option value="en" selected>', again.text)
-    assert "Saved, not yet applied: Default Screen Language" in text  # and the restart button
+    page = read(again)
+    assert page.values["Default Screen Language"] == "English"
+    # The running service still has the old value: both are listed once, with the button that applies the new one.
+    assert waiting(again) == [("Default Screen Language", "French", "English")]
+    assert page.status == [("info", texts.READY), ("warning", settings.NOT_APPLIED)]
+    assert page.toolbar == page.bottom == ["Save", "Set to Default", "Restart Cisco PDM to Apply"]
     assert 'action="https://testserver/ui/settings/restart"' in again.text
 
 
@@ -243,19 +249,21 @@ def test_no_value_is_taken_from_the_file(site):
 
 def test_only_what_changed_is_saved_and_applies_at_the_restart(site, caplog):
     unchanged = save(site, "phones")
+    # (What was saved equal to its default leaves the database: here, nothing is.)
     assert unchanged.status_code == 303 and site.store.settings() == SET_UP
-    box = status_box(site.client.get("/ui/settings/phones"))
-    assert "Update successful" in box and "Nothing changed." in box
-    saved = save(site, "phones", **{"phones-language": "en", "phones-dial-format": "prefix"})
+    assert read(site.client.get("/ui/settings/phones")).status == [("info", texts.NO_CHANGE)]
+    saved = save(site, "phones", **{"phones-language": "de", "phones-dial-format": "prefix"})
     assert saved.status_code == 303 and saved.headers["location"] == BASE + "/settings/phones"
-    assert site.store.settings() == {**SET_UP, "phones.language": "en", "phones.dial_format": "prefix"}
+    assert site.store.settings() == {**SET_UP, "phones.language": "de", "phones.dial_format": "prefix"}
     assert {k: v[1] for k, v in site.store.setting_info().items()} == {
         **{k: SETUP_BY for k in SET_UP}, "phones.language": "gbernard", "phones.dial_format": "gbernard"}
     page = site.client.get("/ui/settings/phones")
-    assert "Settings saved (2): they will apply when Cisco PDM restarts" in status_box(page)
-    assert "Saved, not yet applied: Dial Format, Default Screen Language" in words(page)
+    assert read(page).status == [("info", texts.UPDATED), ("warning", settings.NOT_APPLIED)]
+    assert waiting(page) == [
+        ("Dial Format", "+33123456789 (CUCM routes + numbers)", "Outside prefix, then the national number"),
+        ("Default Screen Language", "French", "German")]
     assert site.cucm.requests == []  # nothing that needs CUCM
-    assert any("gbernard saved “Phone Settings”: phones.language = 'en'" in r.getMessage()  # logs: English
+    assert any("gbernard saved “Phone Settings”: phones.language = 'de'" in r.getMessage()  # logs: English
                for r in caplog.records)
     assert site.state.cfg.phones.language == "fr"  # the running service: until the restart
 
@@ -264,39 +272,34 @@ def test_line_service_writes_per_phone_is_set_on_phone_settings(site):
     """phones.line_writes_per_day: shown after Device Name Prefixes with its default, 1 to 24 only,
     saved, and waiting for “Restart Cisco PDM to Apply” (the running job keeps its value)."""
     page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert ("Device Name Prefixes SEP Value: default " in text
-            and "Directory Sync Writes per Phone (24 Hours) Value: default How many times in 24 hours the directory "
-                "sync job may write one phone's services." in text)
-    assert text.index("Device Name Prefixes") < text.index("Directory Sync Writes") < text.index("Phones Through MRA")
-    assert ("Beyond it, the phone is left alone until the next Start Processing on System > Directory Sync Jobs. "
-            "From 1 to 24.") in text
-    assert re.search(r'<input id="phones-line-writes-per-day" name="phones-line-writes-per-day" type="text" value="2"',
-                     page.text)
+    labels = list(read(page).values)
+    assert (labels.index("Device Name Prefixes") < labels.index("Directory Sync Writes per Phone (24 Hours)")
+            < labels.index("Phones Through MRA"))
+    assert read(page).values["Directory Sync Writes per Phone (24 Hours)"] == "2"
+    assert suggested(page, "phones-line-writes-per-day") == "2"
     for typed in ("0", "25", "twice", "-1", "2.5"):
         refused = save(site, "phones", **{"phones-line-writes-per-day": typed})
-        assert refused.status_code == 400 and under_a_field(refused, "A number from 1 to 24."), typed
-        assert "Nothing was saved." in status_box(refused)
+        assert refused.status_code == 400 and under_a_field(
+            refused, texts.out_of_range("Directory Sync Writes per Phone (24 Hours)", 1, 24) if typed in ("0", "25", "-1")
+            else texts.not_a_number("Directory Sync Writes per Phone (24 Hours)")), typed
+        assert "Update failed" in status_box(refused)
     assert site.store.settings() == SET_UP
     saved = save(site, "phones", **{"phones-line-writes-per-day": " 24 "})
     assert saved.status_code == 303 and site.store.settings() == {**SET_UP, "phones.line_writes_per_day": 24}
     assert site.store.setting_info()["phones.line_writes_per_day"][1] == "gbernard"
     page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert "Settings saved (1): they will apply when Cisco PDM restarts" in status_box(page)
-    assert "Saved, not yet applied: Directory Sync Writes per Phone (24 Hours)" in text
-    assert re.search(r"Directory Sync Writes per Phone \(24 Hours\) Value: database \(set \S+ \S+ \S+ by gbernard\); "
-                     r"in use until the restart: 2 Revert to the Default Value \(the default: 2\)", text)
+    assert (texts.UPDATED in status_box(page)
+            and waiting(page) == [("Directory Sync Writes per Phone (24 Hours)", "2", "24")])
     assert 'action="https://testserver/ui/settings/restart"' in page.text
     assert site.state.cfg.phones.line_writes_per_day == 2  # the running service: until the restart
     assert cli.effective_config(site.path).phones.line_writes_per_day == 24  # what the restart starts with
     assert save(site, "phones", **{"phones-line-writes-per-day": "1"}).status_code == 303
     assert site.store.settings()["phones.line_writes_per_day"] == 1
     # Its entry in the page's help, with the page's range and default.
-    topic = site.client.get("/ui/help/phone-settings")
-    assert "<dt>Directory Sync Writes per Phone (24 Hours)</dt>" in topic.text
-    assert ("Directory Sync Writes per Phone (24 Hours) How many times in 24 hours the directory sync job may write "
-            "one phone's services (from 1 to 24, 2 by default)." in words(topic))
+    topic = described(site, "Directory Sync Writes per Phone (24 Hours)")
+    assert topic.startswith("How many times in 24 hours the directory sync job may write one phone's services.")
+    assert "Beyond it, the phone is left alone until the next Start Processing on Directory Sync Jobs" in topic
+    assert "Default: 2 Minimum: 1 Maximum: 24" in topic
     assert restart(site, "phones").status_code == 200 and site.restarts == [True]
 
 
@@ -305,42 +308,36 @@ def test_the_directory_sync_interval_is_set_on_phone_settings(site):
     settings, with its default, 1 to 60 only, saved, and waiting for “Restart Cisco PDM to Apply”
     (the running job keeps its interval). Its help entry says the safety spacings stay."""
     page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert ("Directory Sync Interval (Minutes) Value: default The time between two passes of the directory sync "
-            "job (System > Directory Sync Jobs), from the end of one pass to the start of the next. Its safety "
-            "spacings stay the same whatever it is: a removal waits for 3 passes at least 10 minutes apart, and two "
-            "writes of a phone are at least 60 minutes apart. From 1 to 60." in text)
-    assert (text.index("Device Name Prefixes") < text.index("Directory Sync Interval")
-            < text.index("Directory Sync Writes") < text.index("Devices Left Out of Directory Sync"))
-    assert re.search(r'<input id="phones-line-sync-minutes" name="phones-line-sync-minutes" type="text" value="10"',
-                     page.text)
+    labels = list(read(page).values)
+    assert (labels.index("Device Name Prefixes") < labels.index("Directory Sync Interval (Minutes)")
+            < labels.index("Directory Sync Writes per Phone (24 Hours)") < labels.index("Devices Left Out of Directory Sync"))
+    assert read(page).values["Directory Sync Interval (Minutes)"] == "10"
+    assert suggested(page, "phones-line-sync-minutes") == "10"
     for typed in ("0", "61", "ten", "-1", "1.5", "600"):
         refused = save(site, "phones", **{"phones-line-sync-minutes": typed})
-        assert refused.status_code == 400 and under_a_field(refused, "A number of minutes from 1 to 60."), typed
-        assert "Nothing was saved." in status_box(refused)
+        assert refused.status_code == 400 and under_a_field(
+            refused, texts.out_of_range("Directory Sync Interval (Minutes)", 1, 60) if typed in ("0", "61", "600", "-1")
+            else texts.not_a_number("Directory Sync Interval (Minutes)")), typed
+        assert "Update failed" in status_box(refused)
     assert site.store.settings() == SET_UP
     job = site.state.line_services()  # the running job: its interval as the service started
     saved = save(site, "phones", **{"phones-line-sync-minutes": " 1 "})
     assert saved.status_code == 303 and site.store.settings() == {**SET_UP, "phones.line_sync_minutes": 1}
     assert site.store.setting_info()["phones.line_sync_minutes"][1] == "gbernard"
-    page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert "Saved, not yet applied: Directory Sync Interval (Minutes)" in text
-    assert re.search(r"Directory Sync Interval \(Minutes\) Value: database \(set \S+ \S+ \S+ by gbernard\); in use "
-                     r"until the restart: 10 Revert to the Default Value \(the default: 10\)", text)
+    assert waiting(site.client.get("/ui/settings/phones")) == [("Directory Sync Interval (Minutes)", "10", "1")]
     assert site.state.cfg.phones.line_sync_minutes == 10 and job.interval == 600  # until the restart
     assert cli.effective_config(site.path).phones.line_sync_minutes == 1  # what the restart starts with
     assert save(site, "phones", **{"phones-line-sync-minutes": "60"}).status_code == 303
     assert site.store.settings()["phones.line_sync_minutes"] == 60
     # Its entry in the page's help: the range, the default, and the safety spacings that stay.
-    topic = words(site.client.get("/ui/help/phone-settings"))
-    assert "<dt>Directory Sync Interval (Minutes)</dt>" in site.client.get("/ui/help/phone-settings").text
-    assert ("Directory Sync Interval (Minutes) The time between two passes of the directory sync job, from the end "
-            "of one pass to the start of the next (from 1 to 60, 10 by default)" in topic)
+    topic = described(site, "Directory Sync Interval (Minutes)")
+    assert topic.startswith("The time between two passes of the directory sync job, from the end of one pass to the start "
+                            "of the next.") and "Default: 10 Minimum: 1 Maximum: 60" in topic
     for spacing in ("A removal is written only once 3 passes at least 10 minutes apart planned it",
                     "two writes of a phone are at least 60 minutes apart", "a pass ends after 15 minutes",
-                    "more than 24 hours old stops", "A new value applies after Restart Cisco PDM to Apply."):
+                    "more than 24 hours old stops"):
         assert spacing in topic, spacing
+    assert "apply when Cisco PDM restarts" in words(site.client.get("/ui/help/settings-pages"))
     assert restart(site, "phones").status_code == 200 and site.restarts == [True]
 
 
@@ -349,15 +346,13 @@ def test_devices_left_out_of_line_services_are_set_on_phone_settings(site):
     typed one per line or separated by commas, saved in upper case and once each, a name that is
     not a CUCM device name refused with that name under the field, and applied by “Restart Cisco
     PDM to Apply” (the running service keeps its list)."""
-    page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert text.index("Directory Sync Writes") < text.index("Devices Left Out of Directory Sync") < text.index(
-        "Phones Through MRA")
-    assert ("Devices Left Out of Directory Sync Value: default The CUCM device names that the directory sync never "
-            "writes, one per line or separated by commas: their subscriptions stay as they are, so a line "
-            "directory's service one of them is subscribed to is not removed. Empty: none." in text)
-    assert re.search(r'<textarea id="phones-line-services-excluded" name="phones-line-services-excluded" rows="3" '
-                     r'cols="20"[^>]*></textarea>', page.text)
+    page = read(site.client.get("/ui/settings/phones"))
+    labels = list(page.values)
+    assert (labels.index("Directory Sync Writes per Phone (24 Hours)") < labels.index("Devices Left Out of Directory Sync")
+            < labels.index("Phones Through MRA"))
+    assert page.values["Devices Left Out of Directory Sync"] == ""
+    area = page.root.first("textarea", id="phones-line-services-excluded")
+    assert area is not None and "(one per line)" in area.parent.text
     message = "Device names of 1 to 50 characters, in letters, digits, “.”, “_” and “-” only."
     # A name with a letter outside A-Z is refused as typed, even one that upper() turns into A-Z
     # ("ſ" into "S", "ı" into "I"): it is never saved as another name.
@@ -365,7 +360,7 @@ def test_devices_left_out_of_line_services_are_set_on_phone_settings(site):
                        ("sep1, ſep00cc00000001", "ſep00cc00000001"), ("ıd", "ıd")):
         refused = save(site, "phones", **{"phones-line-services-excluded": typed})
         assert refused.status_code == 400 and under_a_field(refused, f"“{bad}”: {message}"), typed
-        assert "Nothing was saved." in status_box(refused)
+        assert "Update failed" in status_box(refused)
     assert site.store.settings() == SET_UP
     saved = save(site, "phones", **{"phones-line-services-excluded": "sep00cc00000001, SEP500000000001\r\n"
                                                                      "SEP00CC00000001;sep500000000002\n\n"})
@@ -373,42 +368,38 @@ def test_devices_left_out_of_line_services_are_set_on_phone_settings(site):
     assert site.store.settings() == {**SET_UP, "phones.line_services_excluded": [
         "SEP00CC00000001", "SEP500000000001", "SEP500000000002"]}
     page = site.client.get("/ui/settings/phones")
-    text = words(page)
-    assert "Saved, not yet applied: Devices Left Out of Directory Sync" in text
-    assert re.search(r"Devices Left Out of Directory Sync SEP00CC00000001 SEP500000000001 SEP500000000002 Value: "
-                     r"database \(set \S+ \S+ \S+ by gbernard\); in use until the restart: \(empty\) Revert to the "
-                     r"Default Value \(the default: \(empty\)\)", text)
+    assert waiting(page) == [("Devices Left Out of Directory Sync", "(empty)",
+                              "SEP00CC00000001, SEP500000000001, SEP500000000002")]
     assert "SEP00CC00000001\nSEP500000000001\nSEP500000000002</textarea>" in page.text
     assert site.state.cfg.phones.line_services_excluded == ()  # the running service: until the restart
     assert cli.effective_config(site.path).phones.line_services_excluded == (
         "SEP00CC00000001", "SEP500000000001", "SEP500000000002")  # what the restart starts with
     # Saved again as shown: nothing changed.
-    assert save(site, "phones").status_code == 303 and "Nothing changed." in status_box(
+    assert save(site, "phones").status_code == 303 and texts.NO_CHANGE in status_box(
         site.client.get("/ui/settings/phones"))
     # Its entry in the page's help.
-    topic = site.client.get("/ui/help/phone-settings")
-    assert "<dt>Devices Left Out of Directory Sync</dt>" in topic.text
-    assert ("Devices Left Out of Directory Sync The CUCM device names that the directory sync never writes, one "
-            "per line or separated by commas" in words(topic))
+    topic = described(site, "Devices Left Out of Directory Sync")
+    assert topic.startswith("The CUCM device names that the directory sync never writes, one per line or separated by commas")
     assert ("a line directory's service that a device listed here is subscribed to is not removed while it is "
-            "listed") in words(topic)
+            "listed") in topic
     assert restart(site, "phones").status_code == 200 and site.restarts == [True]
 
 
 def test_values_are_checked_as_at_start_with_a_message_under_the_field(site):
     for page, changes, message in (
         ("phones", {"general-default-region": "UK"}, "Type a known two-letter country code"),
-        ("phones", {"web-phone-base-url": ""}, "An http:// (or https://) address"),
+        ("phones", {"web-phone-base-url": "server/pdm"}, "An http:// (or https://) address"),
+        ("phones", {"web-phone-base-url": ""}, texts.required("Cisco PDM Address for Phones")),
         ("phones", {"phones-device-prefixes": "SEP-1"}, "in letters and digits only"),
         ("phones", {"phones-expressway-ips": "10.0.0.1, nope"}, "One IP address per line."),
         ("phones", {"phones-mra-policy": "maybe"}, "Choose one of the values offered."),
-        ("cucm", {"cucm-inventory-refresh-seconds": "10"}, "A number of seconds, 60 at least."),
+        ("cucm", {"cucm-inventory-refresh-seconds": "10"}, "60 seconds at least."),
         ("cucm", {"cucm-registration-max-age-seconds": "100"}, "at least twice"),
         ("cucm", {"cucm-device-ownership": "nobody"}, "Choose one of the values offered."),
     ):
         response = save(site, page, **changes)
         assert response.status_code == 400 and under_a_field(response, message), (changes, status_box(response))
-        assert "Nothing was saved." in status_box(response)
+        assert "Update failed" in status_box(response)
     # Valid each on its own, not together:
     response = save(site, "cucm", **{"cucm-registration-refresh-seconds": "600",
                                      "cucm-registration-max-age-seconds": "1000"})
@@ -416,17 +407,59 @@ def test_values_are_checked_as_at_start_with_a_message_under_the_field(site):
     assert site.store.settings() == SET_UP and site.cucm.requests == []
 
 
+def press(t, page, word, **typed):
+    """A button of a settings page, after typing."""
+    return read(t.client.get(f"/ui/settings/{page}")).press(t.client, word, headers=ORIGIN, **typed)
+
+
 def test_a_setting_goes_back_to_its_default(site):
-    site.store.set_settings({"phones.language": "de", "cucm.device_ownership": "owner"}, by="dlee")
-    response = save(site, "phones", revert="phones.language")
-    assert response.status_code == 303
+    """“Set to Default” puts the suggested values on the page and saves nothing; “Save” then takes them out of the
+    database: the default applies, a later version's too."""
+    site.store.set_settings({"phones.language": "de", "phones.outside_prefix": "0", "cucm.device_ownership": "owner"},
+                            by="dlee")
+    before = site.store.settings()
+    page = press(site, "phones", "Set to Default")
+    assert page.status_code == 200 and page.status[0] == ("warning", texts.SUGGESTED)
+    assert page.values["Default Screen Language"] == "English" and site.store.settings() == before
+    done = page.press(site.client, "Save", headers=ORIGIN)
+    assert done.status_code == 303
     # The other page's setting stays.
-    assert site.store.settings() == {**without("phones.language"), "cucm.device_ownership": "owner"}
-    text = words(site.client.get("/ui/settings/phones"))
-    assert re.search(r"Default Screen Language .*?Value: default ; in use until the restart: French", text)
-    reverted = save(site, "cucm", revert="cucm.device_ownership")
-    assert reverted.status_code == 303 and site.store.settings() == without("phones.language")
-    assert site.cucm.requests == []
+    assert site.store.settings() == {"cucm.device_ownership": "owner"}
+    assert ("Default Screen Language", "French", "English") in waiting(site.client.get("/ui/settings/phones"))
+    # A default that is typed leaves the database too.
+    assert save(site, "cucm", **{"cucm-device-ownership": "both"}).status_code == 303
+    assert site.store.settings() == {} and site.cucm.requests == []
+
+
+def test_a_value_saved_equal_to_its_default_leaves_the_database_at_the_next_save(site):
+    site.store.set_settings({"phones.line_writes_per_day": 2}, by="dlee")
+    assert save(site, "phones").status_code == 303 and site.store.settings() == SET_UP
+
+
+def test_set_to_default_keeps_what_is_typed_in_a_field_without_a_default(site, monkeypatch):
+    """Every setting has a default today; one that has none stays as typed, even when it is wrong."""
+    field = dataclasses.replace(fields.FIELDS["general.default_region"], default=forms.NO_DEFAULT)
+    monkeypatch.setattr(fields, "with_defaults_of", lambda cfg: {**fields.FIELDS, field.key: field})
+    page = press(site, "phones", "Set to Default", general_default_region="ZZ9", phones_line_writes_per_day="many")
+    assert page.status_code == 200 and page.values["Country of National Numbers"] == "ZZ9"
+    assert page.values["Directory Sync Writes per Phone (24 Hours)"] == "2" and page.problems == {}
+    assert site.store.settings() == SET_UP
+
+
+def test_check_subscriptions_ticked_unticked_or_not_sent(site):
+    """The one setting that opens additional directories to more phones: the page says so beside it, and a form without
+    the field changes nothing."""
+    shown = site.client.get("/ui/settings/phones")
+    assert fields.FIELDS[fields.CHECK_SUBSCRIPTIONS].note in words(shown)
+    data = form_of(shown)
+    del data["phones-check-subscriptions"]
+    assert site.client.post("/ui/settings/phones/save", data=data, headers=ORIGIN).status_code == 303
+    assert site.store.settings() == SET_UP and site.state.cfg.phones.check_subscriptions is True
+    assert save(site, "phones", **{"phones-check-subscriptions": "0"}).status_code == 303
+    assert site.store.settings() == {**SET_UP, "phones.check_subscriptions": False}
+    assert waiting(site.client.get("/ui/settings/phones")) == [("Check Subscriptions", "True", "False")]
+    assert save(site, "phones", **{"phones-check-subscriptions": ["0", "1"]}).status_code == 303
+    assert site.store.settings() == SET_UP  # its default
 
 
 def test_a_page_saved_over_newer_settings_is_refused_with_the_fresh_values(site):
@@ -435,27 +468,27 @@ def test_a_page_saved_over_newer_settings_is_refused_with_the_fresh_values(site)
     response = site.client.post("/ui/settings/phones/save", data={**form_of(shown), "phones-language": "en"},
                                 headers=ORIGIN)
     assert response.status_code == 409
-    assert "These settings were changed meanwhile by dlee: nothing was saved." in \
-        status_box(response)
-    assert re.search(r'id="phones-outside-prefix" name="phones-outside-prefix" type="text" value="9"', response.text)
+    # Not by whom: a value put back to its default leaves no name behind.
+    assert read(response).status[0] == ("error", texts.changed_meanwhile("This configuration"))
+    assert "dlee" not in status_box(response) and read(response).values["Outside Prefix"] == "9"
     assert site.store.settings() == {**SET_UP, "phones.outside_prefix": "9"}
-    assert save(site, "phones", **{"phones-language": "en"}).status_code == 303  # from the fresh page
-    assert site.store.settings() == {**SET_UP, "phones.outside_prefix": "9", "phones.language": "en"}
+    assert save(site, "phones", **{"phones-language": "es"}).status_code == 303  # from the fresh page
+    assert site.store.settings() == {**SET_UP, "phones.outside_prefix": "9", "phones.language": "es"}
 
 
 def test_the_phones_address_goes_back_to_the_config_pages_host(site):
     """Its default is the host of the config page: a new install needs nothing typed."""
     shown = site.client.get("/ui/settings/phones")
-    assert "Revert to the Default Value (the default: http://testserver/pdm)" in words(shown) or BASE in words(shown)
-    reverted = site.client.post("/ui/settings/phones/save", data={**form_of(shown), "revert": "web.phone_base_url"},
-                                headers=ORIGIN)
-    assert reverted.status_code == 303 and site.store.settings() == without("web.phone_base_url")
-    assert cli.effective_config(site.path).web.phone_base_url
+    default = suggested(shown, "web-phone-base-url")
+    assert default.startswith("http") and default != SET_UP["web.phone_base_url"]
+    assert save(site, "phones", **{"web-phone-base-url": default}).status_code == 303
+    assert site.store.settings() == without("web.phone_base_url")
+    assert cli.effective_config(site.path).web.phone_base_url == default
 
 
 def test_forms_need_a_session_their_origin_and_their_tokens(site):
     shown = site.client.get("/ui/settings/phones")
-    data = {**form_of(shown), "phones-language": "en"}
+    data = {**form_of(shown), "phones-language": "de"}
     assert site.client.post("/ui/settings/phones/save", data=data,
                             headers={"Origin": "https://evil.example"}).status_code == 403
     assert site.client.post("/ui/settings/phones/save", data={**data, "csrf": "nope"},
@@ -520,7 +553,7 @@ def test_cucms_password_is_never_sent_to_a_host_that_is_not_in_the_cluster(site)
     refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net\nevil.example.org"})
     assert refused.status_code == 400 and under_a_field(refused, "evil.example.org: not a server of this CUCM cluster")
     assert site.cucm.requests == [settings.SERVERS_SQL]  # neither node asked
-    assert site.store.settings() == SET_UP and "Nothing was saved." in status_box(refused)
+    assert site.store.settings() == SET_UP and "Update failed" in status_box(refused)
 
 
 def test_a_node_that_does_not_answer_is_not_saved(site):
@@ -528,18 +561,24 @@ def test_a_node_that_does_not_answer_is_not_saved(site):
     assert refused.status_code == 400 and under_a_field(refused, "These nodes cannot be used (192.0.2.12: certificate")
     site.cucm.fail = soap.CucmAuthError("CUCM refused the API user's password: not sent again for 34 minutes")
     refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"})
-    assert refused.status_code == 400 and "not sent again for 34 minutes" in status_box(refused)
+    assert refused.status_code == 400 and under_a_field(refused, "not sent again for 34 minutes")
     assert site.store.settings() == SET_UP
 
 
 def test_nodes_wait_for_cucm_to_be_set_up(site):
     site.state.axl = site.state.ris = None
     refused = save(site, "cucm", **{"cucm-risport-nodes": "cucm-sub1.example.net"})
-    assert refused.status_code == 400 and settings.NODES_NO_CUCM in status_box(refused)
+    assert refused.status_code == 400 and under_a_field(refused, settings.NODES_NO_CUCM)
     assert save(site, "cucm", **{"cucm-device-ownership": "owner"}).status_code == 303  # nothing to test
 
 
 # ----- “Restart Cisco PDM to Apply” ------------------------------------------------------
+
+
+def described(t, label):
+    """What the help topic “Phone Settings” says of this field."""
+    rows = [tr.all("td") for tr in read(t.client.get("/ui/help/phone-settings")).root.all("tr")]
+    return next(cells[1].text for cells in rows if len(cells) == 2 and cells[0].text.rstrip("*") == f"{label}:")
 
 
 def restart(t, page):
@@ -578,4 +617,86 @@ def test_the_page_says_when_the_saved_settings_cannot_be_read(site):
     assert page.status_code == 200 and "do not give a valid configuration" in status_box(page)
     assert "at least twice the registration refresh" in status_box(page)  # the page's words, not config.py's
     assert "registration_max_age_seconds" not in status_box(page)
+
+
+def test_saved_settings_that_cannot_be_used_are_shown_before_a_save_replaces_them(site):
+    both = {"cucm.registration_refresh_seconds": 600, "cucm.registration_max_age_seconds": 700}
+    site.store.set_settings({"phones.language": "de"})
+    waiting_page = read(site.client.get("/ui/settings/phones"))
+    site.store.set_settings(both)
+    # The other page is not concerned: it shows its own settings as they are saved, and says where to go.
+    phones = read(site.client.get("/ui/settings/phones"))
+    assert phones.values["Default Screen Language"] == "German" and texts.UNUSABLE_LEGEND not in phones.groups
+    assert "correct them on “CUCM Refresh Settings”." in phones.status[-1][1]
+    # Cisco PDM would not start with these settings: no restart is offered, nor done.
+    assert "Settings to Apply" not in phones.groups and settings.RESTART.word not in phones.toolbar
+    assert waiting_page.press(site.client, settings.RESTART.word, headers=ORIGIN).status_code == 303 and site.restarts == []
+    assert ("error", settings.RESTART_REFUSED) in read(site.client.get("/ui/settings/phones")).status
+    assert save(site, "phones", **{"phones-language": "es"}).status_code == 303
+    assert site.store.settings() == {**SET_UP, **both, "phones.language": "es"}
+    # Their own page puts the values that it shows in their place.
+    lost = read(site.client.get("/ui/settings/cucm")).groups[texts.UNUSABLE_LEGEND]
+    assert [[td.text for td in tr.all("td")] for tr in lost.all("tr") if tr.all("td")] == [
+        ["Registration Refresh (seconds)", "60", "600"], ["Registration Validity (seconds)", "3600", "700"]]
+    assert texts.UNUSABLE in lost.text
+    assert save(site, "cucm").status_code == 303
+    assert site.store.settings() == {**SET_UP, "phones.language": "es"}
+    page = read(site.client.get("/ui/settings/cucm"))
+    assert texts.UNUSABLE_LEGEND not in page.groups and "valid configuration" not in page.root.text
+    assert "Settings to Apply" in page.groups
+
+
+@pytest.mark.parametrize(("key", "text", "page"), [
+    ("phones.check_subscriptions", "0", "phones"), ("cucm.registration_refresh_seconds", "60.0", "cucm"),
+    ("phones.language", "none of them", "phones"), ("phones.device_prefixes", "SEP", "phones")])
+def test_a_setting_that_cisco_pdm_refuses_at_its_start_is_always_replaced(site, key, text, page):
+    with site.store._write(bump=False) as db:  # by hand: no page saves this
+        db.execute("INSERT INTO setting (key, value, set_at, set_by) VALUES (?, ?, '', NULL) "
+                   "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, text))
+    with pytest.raises(ConfigError):
+        cli.effective_config(site.state.cfg.path)
+    typed = {"phones-check-subscriptions": "0"} if "subscriptions" in key else {}
+    assert texts.UNUSABLE_LEGEND in read(site.client.get(f"/ui/settings/{page}")).groups
+    assert save(site, page, **typed).status_code == 303
+    assert not read(site.client.get(f"/ui/settings/{page}")).groups.get(texts.UNUSABLE_LEGEND)
+    assert cli.effective_config(site.state.cfg.path)
+
+
+def test_a_null_is_a_setting_that_is_not_set(site):
+    with site.store._write(bump=False) as db:
+        db.execute("UPDATE setting SET value = 'null' WHERE key = 'phones.language'")
+    assert site.store.settings() == without("phones.language") and cli.effective_config(site.state.cfg.path)
+
+
+def test_a_repaired_page_shows_what_it_saved(site):
+    """Even while the other page is still wrong: its next Save must not put the values in service back."""
+    site.store.set_settings({"phones.language": "auto", "cucm.registration_refresh_seconds": 600,
+                             "cucm.registration_max_age_seconds": 700})
+    assert save(site, "cucm", **{"cucm-registration-refresh-seconds": "120",
+                                 "cucm-registration-max-age-seconds": "1200"}).status_code == 303
+    page = read(site.client.get("/ui/settings/cucm"))
+    assert page.values["Registration Refresh (seconds)"] == "120" and "“Phone Settings”" in page.status[-1][1]
+
+
+def test_a_saved_value_equal_to_its_default_leaves_the_database_at_the_next_save(site):
+    site.store.set_settings({"phones.language": "en", "phones.outside_prefix": "9"})
+    assert save(site, "phones", **{"phones-outside-prefix": "8"}).status_code == 303
+    assert site.store.settings() == {**without("phones.language"), "phones.outside_prefix": "8"}
+
+
+def test_a_saved_value_that_is_none_of_the_setting_is_shown_as_it_is(site):
+    site.store.set_settings({"phones.language": "auto", "cucm.registration_refresh_seconds": {"a": 1}})
+    for page, saved in (("phones", "auto"), ("cucm", "{'a': 1}")):
+        assert saved in read(site.client.get(f"/ui/settings/{page}")).groups[texts.UNUSABLE_LEGEND].text
+    # Each page repairs its own, even while those of the other page cannot be used either.
+    assert save(site, "cucm").status_code == 303 and site.store.settings() == {**SET_UP, "phones.language": "auto"}
+    assert save(site, "phones").status_code == 303 and site.store.settings() == SET_UP
+
+
+def test_a_page_that_is_still_wrong_is_refused_even_if_the_other_one_is_wrong_too(site):
+    wrong = {"phones.language": "auto", "cucm.registration_refresh_seconds": {"a": 1}}
+    site.store.set_settings(wrong)
+    refused = save(site, "cucm", **{"cucm-registration-refresh-seconds": "600", "cucm-registration-max-age-seconds": "700"})
+    assert refused.status_code == 400 and site.store.settings() == {**SET_UP, **wrong}
+    assert "at least twice" in read(refused).root.text  # this page's mistake, not the other page's
 

@@ -8,34 +8,20 @@ a source of a directory: see <a href="{{ help_url }}/stalwart-books">Stalwart Ad
 <p>Lists the servers with their Name, Address, Cisco PDM Account, Read Interval, the number of address books
 shared with Cisco PDM, the sources that use them, and their State (when last read, "never read", in error,
 or "paused: Stalwart refuses the app password"). The search row looks in the name, the address or the
-account. Add New adds a server.</p>
+account. Add New adds a server; Delete Selected deletes the ticked ones, after a page that lists them with their
+sources.</p>
 
 <h3>Stalwart Server Configuration</h3>
-<dl>
-  <dt>Name (required)</dt>
-  <dd>A short name: 1 to 32 characters among a-z, 0-9 and "-", starting with a letter or a digit (for example
-    <code>mail</code>). It cannot be changed once saved: for another name, add a new server.</dd>
-  <dt>Address (required)</dt>
-  <dd>The server's https address, without a path, for example <code>https://mail.example.net</code>; Cisco PDM
-    reads <code>/jmap/session</code> from there.</dd>
-  <dt>Cisco PDM Account (required)</dt>
-  <dd>Cisco PDM's own account on this server, the one the owners share their address books with (for example
-    cisco-pdm@example.net). An account serves one server only.</dd>
-  <dt>App Password</dt>
-  <dd>An app password of that account ("app_" followed by 36 characters), created in Stalwart with Cisco PDM's
-    account (Account > Credentials > App Passwords). Cisco PDM keeps it in its database and never shows
-    it again. Leave the field empty to keep the saved one; type a new one to replace it, which also lifts the
-    pause after refused connections.</dd>
-  <dt>Refresh Interval (minutes)</dt>
-  <dd>How often Cisco PDM reads the server's shared address books: 1 to 1440 minutes, 10 by default.</dd>
-</dl>
-<p>The page also shows the server's state: when it was added and modified, its last successful read, the
-account Stalwart sees, the shared address books and the sources that read them.</p>
+{%- import "ciscoapps/fields.html" as kit with context %}
+{{ kit.descriptions(fields) }}
+<p>Real-time Status shows the server's state: its last successful read, the account Stalwart sees, the shared address
+books, the sources that read them, and when the server was added and modified.</p>
 
 <h3>Buttons</h3>
 <dl>
   <dt>Save</dt>
-  <dd>Saves the server. The service uses it within seconds: no restart is needed.</dd>
+  <dd>Saves the server. The service uses it within seconds: no restart is needed. A new account or app password is
+    tested at once.</dd>
   <dt>Test Connection</dt>
   <dd>Connects to the server now with the saved account and app password, and says what Stalwart answered.</dd>
   <dt>Delete</dt>

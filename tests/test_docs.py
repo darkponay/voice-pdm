@@ -25,6 +25,7 @@ from ciscopdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LINE_STARTED, LINE_STOP
 from ciscopdm.store import Store
 from ciscopdm.web.fields import FIELDS
 from ciscopdm.web.settings import PAGES
+from tests.test_web import login, page, web  # noqa: F401 - web: a pytest fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "README.md", *(ROOT / "docs").glob("*.md"))}
@@ -56,6 +57,21 @@ def at(text: str) -> float:
     return datetime.strptime(text, "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC).timestamp()
 
 
+@pytest.fixture
+def drawn(web):  # noqa: F811
+    """A help topic as its reader sees it (the fields' descriptions come from web/fields.py): (its text, {a field's label: its
+    description})"""
+    client, *_ = web
+    login(client)
+
+    def read(topic: str) -> tuple[str, dict[str, str]]:
+        main = page(client, f"/ui/help/{topic}").root.first("main")
+        rows = [tr.all("td") for tr in main.all("tr")]
+        return main.text, {cells[0].text.rstrip("*").rstrip(":"): cells[1].text for cells in rows if len(cells) == 2}
+
+    return read
+
+
 def job(**changes) -> LineJob:
     fields = dict(state=LINE_STOPPED, changed_at=at("2026-11-30 10:00:00"), changed_by=LINE_BY_INSTALL,
                   reason=None, started_at=None, installation=None, heartbeat=None, next_pass_at=None,
@@ -75,13 +91,14 @@ def test_the_reference_lists_every_page_setting_in_its_pages_row():
     assert "`phones.line_sync_minutes` (the directory sync job's interval)" in rows["Phone Settings"]
 
 
-def test_each_settings_pages_help_has_an_entry_for_each_of_its_fields():
-    for name, page in PAGES.items():
-        text = (HELP / f"{HELP_OF_PAGE[name]}.html").read_text(encoding="utf-8")
-        assert [FIELDS[k].label for k in page.keys if f"<dt>{FIELDS[k].label}" not in text] == [], name
+def test_each_settings_pages_help_has_an_entry_for_each_of_its_fields(drawn):
+    for name, settings in PAGES.items():
+        _text, entries = drawn(HELP_OF_PAGE[name])
+        assert list(entries) == [FIELDS[k].label for k in settings.keys], name
+        assert [k for k in settings.keys if len(FIELDS[k].help) < 20] == [], name  # it says something
 
 
-def test_the_line_service_writes_setting_is_documented_with_its_default_and_range():
+def test_the_line_service_writes_setting_is_documented_with_its_default_and_range(drawn):
     label = FIELDS["phones.line_writes_per_day"].label
     assert label == "Directory Sync Writes per Phone (24 Hours)"
     default = next(f.default for f in dataclasses.fields(config.PhonesConfig) if f.name == "line_writes_per_day")
@@ -90,10 +107,12 @@ def test_the_line_service_writes_setting_is_documented_with_its_default_and_rang
     assert flat(f'"{label}" (`phones.line_writes_per_day`, "System > Phone Settings", {default} by default, from 1 '
                 f"to {top}") in LINE_SERVICES
     for topic in ("phone-settings", "line-services"):
-        assert label in (HELP / f"{topic}.html").read_text(encoding="utf-8"), topic
+        assert label in drawn(topic)[0], topic
+    entry = drawn("phone-settings")[1][label]
+    assert f"Default: {default}" in entry and "Minimum: 1" in entry and f"Maximum: {top}" in entry
 
 
-def test_the_directory_sync_interval_is_documented_with_its_default_its_range_and_the_spacings_that_stay():
+def test_the_directory_sync_interval_is_documented_with_its_default_its_range_and_the_spacings_that_stay(drawn):
     label = FIELDS["phones.line_sync_minutes"].label
     assert label == "Directory Sync Interval (Minutes)"
     default = next(f.default for f in dataclasses.fields(config.PhonesConfig) if f.name == "line_sync_minutes")
@@ -110,15 +129,15 @@ def test_the_directory_sync_interval_is_documented_with_its_default_its_range_an
     assert (linejob.SIGHTING_SECONDS, linejob.WRITE_SPACING_SECONDS, linejob.PASS_MAX_SECONDS,
             linejob.HEARTBEAT_MAX_SECONDS, linejob.BLIND_WINDOW_SECONDS, linejob.BRAKE_RETRY_SECONDS,
             lineapply.UNVERIFIED_PER_PASS) == (600, 3600, 900, 86400, 600, 600, 3)  # the figures those texts give
-    phones = flat((HELP / "phone-settings.html").read_text(encoding="utf-8"))
-    assert f"<dt>{label}</dt>" in phones
-    assert f"(from 1 to {config.MAX_LINE_SYNC_MINUTES}, {default} by default)" in phones
+    phones = drawn("phone-settings")[1][label]
+    assert f"Default: {default}" in phones and "Minimum: 1" in phones
+    assert f"Maximum: {config.MAX_LINE_SYNC_MINUTES}" in phones
     jobs = flat((HELP / "line-services.html").read_text(encoding="utf-8"))
     assert f"({label} on" in jobs and "at least 10 minutes apart whatever the interval" in jobs
     assert "3 a pass at most, and 3 every 10 minutes at most whatever the interval" in jobs
     assert "phones that are not registered are written 3 every 10 minutes at most" in phones
     # The user took Phone and Line Refresh for it: its entry says it is not.
-    cucm = flat((HELP / "cucm-refresh.html").read_text(encoding="utf-8"))
+    cucm = drawn("cucm-refresh")[1][FIELDS["cucm.inventory_refresh_seconds"].label]
     assert f"It does not set when the directory sync job runs: its passes read CUCM afresh at their own interval, " \
            f"{label} on" in cucm
     # No text of the docs gives the old fixed period any more.
@@ -141,14 +160,13 @@ def test_the_submit_date_time_and_the_last_user_of_the_job_not_executed_yet_are_
     assert "The job not executed yet has no Last User until it ran" in jobs
 
 
-def test_the_devices_left_out_setting_is_documented_in_the_reference_and_both_help_topics():
+def test_the_devices_left_out_setting_is_documented_in_the_reference_and_both_help_topics(drawn):
     label = FIELDS["phones.line_services_excluded"].label
     assert label == "Devices Left Out of Directory Sync"
     rows = {m.group(1): m.group(2) for m in re.finditer(r'^\s*\| "System > ([^"]+)" \| (.*) \|\r?$', REFERENCE, re.M)}
     assert ("`phones.line_services_excluded` (the devices the directory sync never writes"
             in rows["Phone Settings"])
-    phone_settings = flat((HELP / "phone-settings.html").read_text(encoding="utf-8"))
-    assert f"<dt>{label}</dt>" in phone_settings
+    phone_settings = drawn("phone-settings")[1][label]
     assert ("a line directory's service that a device listed here is subscribed to is not removed while it is "
             "listed") in phone_settings
     line_services = flat((HELP / "line-services.html").read_text(encoding="utf-8"))

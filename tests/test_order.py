@@ -1,17 +1,26 @@
 """Step 8: the order of a directory's sources (the first source that has a number names it
 on the phones) and each directory's sort (by name, or by number)."""
 
-import html
 import sqlite3
+
+from ciscoapps_client import texts
+from ciscoapps_client.reading import read
 
 from ciscopdm import cli
 from ciscopdm.contacts import Contact
 from ciscopdm.phone.index import entry_order, merge_sources
 from ciscopdm.store import MIGRATIONS, Store, _statements
+from ciscopdm.web import views
 from tests.test_cli import make, run
-from tests.test_web import ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_web import ORIGIN, after, csrf_of, login, new_form, page, web  # noqa: F401 - pytest fixture
 
 NUMBER = "+33140000101"
+
+
+def entries(shown):
+    """The dialed numbers of a page's entries, in their order (a directory's page, or a source's)."""
+    group = shown.groups.get("Contacts") or shown.groups["Source Contacts"]
+    return [tr.all("td")[1].text for tr in group.all("tr") if len(tr.all("td")) > 1]
 
 
 def test_an_existing_database_keeps_its_sources_order(tmp_path):
@@ -59,21 +68,29 @@ def test_moving_sources_changes_which_name_the_phones_show(web):  # noqa: F811
     state.index = state._build_index()
     assert [e.name for e in state.index.list(NUMBER)] == ["Poste 7000"]
     login(client)
-    page = html.unescape(client.get(f"/ui/src/{second}").text)
-    assert "Source [2] of 2" in page and 'value="down" class="cuesbutton" disabled' in page
-    assert "name given by the source “Postes”, placed before" in page
+    def order(shown):
+        """The position of a source, and the buttons that move it: only where it can go."""
+        group = shown.groups["Order in the Directory"]
+        words = [b.text for b in group.all(class_="content-form-button")]
+        return shown.values["Position"].removesuffix(" " + " ".join(words)), words
+
+    shown = page(client, f"/ui/src/{second}")
+    assert order(shown) == ("Source [2] of 2", ["Move Up"])
+    assert order(page(client, f"/ui/src/{first}")) == ("Source [1] of 2", ["Move Down"])
+    assert "name given by the source “Postes”, placed before" in shown.groups["Source Contacts"].text
     moved = client.post(f"/ui/src/{second}/move", data={"csrf": csrf_of(admin), "form": new_form(admin), "to": "up"},
                         headers=ORIGIN)
     assert moved.status_code == 303
     assert [s.id for s in store.sources(NUMBER)] == [second, first]
     state.index = state._build_index()
     assert [e.name for e in state.index.list(NUMBER)] == ["Accueil"]  # the typed name wins now
-    page = html.unescape(client.get(f"/ui/src/{second}").text)
-    assert "Source [1] of 2" in page and "Order saved" in page and "also in “Postes”" in page
+    shown = page(client, f"/ui/src/{second}")
+    assert order(shown) == ("Source [1] of 2", ["Move Down"]) and shown.status == [("info", texts.UPDATED)]
+    assert "also in “Postes”" in shown.groups["Source Contacts"].text
     again = client.post(f"/ui/src/{second}/move", data={"csrf": csrf_of(admin), "form": new_form(admin), "to": "up"},
                         headers=ORIGIN)
-    assert again.status_code == 303 and "already the first" in html.unescape(client.get(f"/ui/src/{second}").text)
-    assert "Source [1] - Corrections" in html.unescape(client.get("/ui/n/33140000101").text)  # Association order
+    assert again.status_code == 303 and after(client, again).status == [("info", texts.NO_CHANGE)]  # already the first
+    assert "Source [1] - Corrections" in page(client, "/ui/n/33140000101").groups["Association"].text  # in this order
 
 
 def test_a_directory_sorted_by_number_on_the_phone_and_the_page(web):  # noqa: F811
@@ -83,22 +100,21 @@ def test_a_directory_sorted_by_number_on_the_phone_and_the_page(web):  # noqa: F
         Contact("Alice", "7002", False), Contact("Bruno", "7001", False), Contact("Zoé", "15", False),
     ])
     login(client)
-    page = html.unescape(client.get("/ui/n/33140000101").text)
-    assert '<option value="name" selected>By name' in page
+    assert page(client, "/ui/n/33140000101").values["Entry Sorting"] == "By name"
     saved = client.post("/ui/n/33140000101/save", headers=ORIGIN,
                         data={"csrf": csrf_of(admin), "form": new_form(admin), "label": "", "sort": "number"})
     assert saved.status_code == 303 and store.directory_sort(NUMBER) == "number"
     state.index = state._build_index()
     assert [e.telephone for e in state.index.list(NUMBER)] == ["15", "7001", "7002"]
-    page = html.unescape(client.get("/ui/n/33140000101").text)
-    assert "Entries are now sorted by number." in page and '<option value="number" selected>' in page
-    table = page[page.index("Name on Phone"):]
-    assert table.index("<td>15</td>") < table.index("<td>7001</td>") < table.index("<td>7002</td>")
-    unchanged = client.post("/ui/n/33140000101/save", headers=ORIGIN,
+    shown = page(client, "/ui/n/33140000101")
+    assert shown.status == [("info", texts.UPDATED)] and shown.values["Entry Sorting"] == "By number"
+    assert entries(shown) == ["15", "7001", "7002"]
+    refused = client.post("/ui/n/33140000101/save", headers=ORIGIN,
                             data={"csrf": csrf_of(admin), "form": new_form(admin), "label": "", "sort": "bogus"})
-    assert unchanged.status_code == 303 and store.directory_sort(NUMBER) == "number"
-    shown = html.unescape(client.get("/ui/n/33140000101").text)
-    assert "Update successful" in shown and "Nothing changed." in shown
+    assert refused.status_code == 400 and store.directory_sort(NUMBER) == "number"  # not a choice of the page
+    unchanged = client.post("/ui/n/33140000101/save", headers=ORIGIN,
+                            data={"csrf": csrf_of(admin), "form": new_form(admin), "label": "", "sort": "number"})
+    assert after(client, unchanged).status == [("info", texts.NO_CHANGE)]
 
 
 def test_cli_moves_sources_and_sorts_directories(tmp_path, capsys):
@@ -144,24 +160,28 @@ def test_the_name_and_the_sort_are_saved_together_or_not_at_all(web):  # noqa: F
     store = state.store
     a, b = store.add_shared("Fournisseurs"), store.add_shared("Clients")
     login(client)
-    client.post(f"/ui/s/{b}/save", headers=ORIGIN, data={
+    response = client.post(f"/ui/s/{b}/save", headers=ORIGIN, data={
         "csrf": csrf_of(admin), "form": new_form(admin), "label": "Fournisseurs", "label_was": "Clients",
         "sort": "number", "sort_was": "name"})  # the name is taken: nothing is saved
     assert store.labels()[b] == "Clients" and store.directory_sort(b) == "name"
-    assert "Nothing was saved" in html.unescape(client.get(f"/ui/s/{b}").text)
-    assert a != b
+    shown = read(response)
+    assert response.status_code == 400 and shown.problems == {"label": texts.not_unique("Display Name on Phone")}
+    # What was typed stays, with what the page had shown: a save now does not undo what another admin saves meanwhile.
+    assert (shown.values["Display Name on Phone"], shown.values["Entry Sorting"]) == ("Fournisseurs", "By number")
+    fields = dict(shown.form("pageform")[2])
+    assert (fields["label_was"], fields["sort_was"]) == ("Clients", "name") and a != b
 
 
-def test_the_sorted_column_is_marked_where_the_entries_are_sorted(web):  # noqa: F811
+def test_the_pages_list_the_entries_in_the_order_of_the_phones(web):  # noqa: F811
     client, state, *_ = web
-    source = state.store.add_source(NUMBER, "manual", "Postes", contacts=[Contact("Alice", "7002", False)])
+    source = state.store.add_source(NUMBER, "manual", "Postes", contacts=[
+        Contact("Alice", "7002", False), Contact("Bruno", "7001", False)])
     login(client)
     for path in ("/ui/n/33140000101", f"/ui/src/{source}"):
-        assert '<th class="sorted">Name on Phone' in html.unescape(client.get(path).text)
+        assert entries(page(client, path)) == ["7002", "7001"], path
     state.store.set_sort(NUMBER, "number")
     for path in ("/ui/n/33140000101", f"/ui/src/{source}"):
-        page = html.unescape(client.get(path).text)
-        assert '<th class="sorted">Dialed Number' in page and '<th>Name on Phone</th>' in page
+        assert entries(page(client, path)) == ["7001", "7002"], path
 
 
 def test_moving_a_source_deleted_meanwhile_says_so(web):  # noqa: F811
@@ -180,7 +200,7 @@ def test_moving_a_source_deleted_meanwhile_says_so(web):  # noqa: F811
                         headers=ORIGIN)
     admin._source = real
     assert moved.headers["location"].endswith("/n/33140000101")
-    assert "deleted meanwhile" in html.unescape(client.get("/ui/n/33140000101").text)
+    assert ("error", views.SOURCE_GONE) in page(client, "/ui/n/33140000101").status
 
 
 def test_a_conflict_shows_the_other_admins_text(web):  # noqa: F811
@@ -196,6 +216,7 @@ def test_a_conflict_shows_the_other_admins_text(web):  # noqa: F811
     late = client.post(f"/ui/src/{sid}/save", headers=ORIGIN,
                        data={"csrf": csrf_of(admin), "form": new_form(admin), "name": "Urgences", "text": "Police;17",
                              "revision": "0"}, files={"file": ("", b"", "application/octet-stream")})
-    page = html.unescape(late.text)
-    assert late.status_code == 409 and 'Version saved by axlReader' in page
-    assert '<pre class="theirs">Pompiers;18</pre>' in page and ">Police;17</textarea>" in page
+    shown = read(late)
+    assert late.status_code == 409 and shown.groups["Version Saved by axlReader"].first("pre").text == "Pompiers;18"
+    assert shown.root.first("textarea", id="text").text.strip() == "Police;17"
+    assert dict(shown.form("pageform")[2])["revision"] == "1"  # Save now replaces their version

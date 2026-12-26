@@ -501,6 +501,7 @@ class DirectoryRow:
     label: str | None
     sources: int
     contacts: int
+    source_ids: tuple[int, ...] = ()  # an id is never given twice: which sources, not only how many
 
 
 @dataclass(frozen=True)
@@ -908,13 +909,15 @@ class Store:
         rows = self._read(
             """
             SELECT d.number, d.label,
-                   (SELECT COUNT(*) FROM source s WHERE s.number = d.number) AS sources,
+                   (SELECT group_concat(s.id) FROM source s WHERE s.number = d.number) AS source_ids,
                    (SELECT COUNT(*) FROM contact c JOIN source s ON s.id = c.source_id
                      WHERE s.number = d.number) AS contacts
             FROM directory d ORDER BY d.number
             """
         )
-        return [DirectoryRow(r["number"], r["label"], r["sources"], r["contacts"]) for r in rows]
+        ids = [tuple(sorted(int(i) for i in (r["source_ids"] or "").split(",") if i)) for r in rows]
+        return [DirectoryRow(r["number"], r["label"], len(theirs), r["contacts"], theirs)
+                for r, theirs in zip(rows, ids, strict=True)]
 
     def directory_sort(self, number: str) -> str:
         """How a directory's entries are sorted: "name" (the default) or "number"."""
@@ -1142,13 +1145,16 @@ class Store:
     # ----- the configuration set on the config page ---------------------
 
     def settings(self) -> dict[str, Any]:
-        """The settings set on the config page: {"section.name": value}."""
+        """The settings set on the config page: {"section.name": value}. A null written by hand is a setting not set; a text
+        that is not JSON is given as it is: config.py says if it can be used, and the pages can replace it."""
         out = {}
         for r in self._read("SELECT key, value FROM setting"):
             try:
-                out[r["key"]] = json.loads(r["value"])
+                value = json.loads(r["value"])
             except ValueError:
-                raise StoreError(f"setting {r['key']} is not readable: set it again on the config page") from None
+                value = str(r["value"])
+            if value is not None:
+                out[r["key"]] = value
         return out
 
     def setting_info(self) -> dict[str, tuple[str, str | None]]:

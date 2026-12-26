@@ -72,5 +72,5 @@ The pages have their own help: **Help > Contents**, and **Help > This Page**.
 
 ## Status
 
-> Cisco PDM 0.2.1. The directory sync was tried on a real CUCM, and the address books on a real Stalwart server. See
+> Cisco PDM 0.3.0. The directory sync was tried on a real CUCM, and the address books on a real Stalwart server. See
 > [what was not tested](docs/develop.md#not-tested).

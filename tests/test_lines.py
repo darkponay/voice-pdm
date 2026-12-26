@@ -1,10 +1,10 @@
 """Step 11: “CUCM Lines”, a source Cisco PDM computes from CUCM's directory numbers."""
 
 import asyncio
-import html
-import re
 
 import pytest
+from ciscoapps_client import texts
+from ciscoapps_client.reading import read
 
 from ciscopdm import cli
 from ciscopdm.cucm import soap
@@ -14,7 +14,16 @@ from ciscopdm.sources.generated import build_lines, lines_settings
 from tests.test_catalog import line
 from tests.test_cli import make, run
 from tests.test_phone import make_state
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    ORIGIN,
+    after,
+    csrf_of,
+    login,
+    new_form,
+    page,
+    web,
+)
 
 NUMBER = "+33140000101"
 ROWS = [
@@ -275,8 +284,22 @@ def test_generated_entries_are_only_written_by_the_job(tmp_path):
 
 
 def post(client, admin, path, partitions=("PT_20A",), **data):
-    fields = {"csrf": csrf_of(admin), "form": new_form(admin), "partition": list(partitions), **data}
+    """The form as the page sends it: the marker of each box too."""
+    fields = {"csrf": csrf_of(admin), "form": new_form(admin), "partition": ["", *partitions], "unassigned": "0",
+              "fixes": "", **data}
     return client.post(path, data=fields, headers=ORIGIN, files={"file": ("", b"", "application/octet-stream")})
+
+
+def cells(shown, group):
+    """The rows of the table of a group."""
+    return [[td.text for td in tr.all("td")] for table in shown.groups[group].all("table", class_="content-grid")
+            for tr in table.all("tr") if tr.all("td")]
+
+
+def boxes(shown, name):
+    """The boxes of a field: {what is ticked or not: its text}"""
+    return {box.attrs["value"]: (box.parent.text, "checked" in box.attrs)
+            for box in shown.root.all("input", name=name, type="checkbox")}
 
 
 def ready(web):  # noqa: F811
@@ -288,24 +311,53 @@ def ready(web):  # noqa: F811
 
 def test_the_form_lists_partitions_with_their_dns_and_real_examples(web):  # noqa: F811
     client, state, admin = ready(web)
-    page = html.unescape(client.get("/ui/n/33140000101/src/new?kind=cucm_lines").text)
-    assert 'name="partition" value="PT_20A"' in page and "PT_20A (5 DN)" in page and "PT_30A (2 DN)" in page
-    assert "PT_Vide" not in page and "<None> (1 DN)" in page  # partitions without DNs are not offered
-    assert "<td>{alerting}</td>" in page and "<td>Accueil</td>" in page  # an example from CUCM
-    assert "{alerting|display|label}\n{dn}</textarea>" in page
+    shown = page(client, "/ui/n/33140000101/src/new", kind="cucm_lines")
+    assert boxes(shown, "partition") == {  # partitions without DNs are not offered
+        "PT_20A": ("PT_20A (5 DN)", False), "PT_30A": ("PT_30A (2 DN)", False), "<None>": ("<None> (1 DN)", False)}
+    examples = {row[0]: row[2] for row in cells(shown, "Available Fields")}
+    assert examples["{alerting}"] == "Accueil"  # an example from CUCM
+    assert shown.root.first("textarea", id="names").text_as_is.strip() == "{alerting|display|label}\n{dn}"
+    assert shown.toolbar == shown.bottom == ["Save", "Preview"]
+
+
+def test_a_form_without_all_its_fields_is_refused(web):  # noqa: F811
+    """A box that is missing is not a box that is not ticked."""
+    client, state, admin = ready(web)
+    sid = add_lines(state)
+    whole = {"csrf": csrf_of(admin), "partition": ["", "PT_20A"], "unassigned": "1", "dial": "dn", "names": "{dn}", "fixes": "",
+             "name": "Postes", "kind": "cucm_lines", "revision": "0", "dir": NUMBER, "action": "save"}
+    for missing in ("partition", "unassigned", "dial", "names", "fixes"):
+        for path in ("/ui/n/33140000101/src/new", f"/ui/src/{sid}/save"):
+            data = {name: value for name, value in whole.items() if name != missing}
+            response = client.post(path, data={**data, "form": new_form(admin)}, headers=ORIGIN)
+            assert response.status_code == 400 and "The form is not complete." in response.text, (missing, path)
+    assert len(state.store.sources(NUMBER)) == 1 and state.store.source(sid).settings.get("rev", 0) == 0
+
+
+def test_the_partition_none_and_one_that_is_gone_stay_chosen(web):  # noqa: F811
+    client, state, admin = ready(web)
+    saved = post(client, admin, "/ui/n/33140000101/src/new", ["<None>", "PT_Gone"], kind="cucm_lines", name="Postes",
+                 action="save", names="{dn}", dial="dn", unassigned="1")
+    (source,) = state.store.sources(NUMBER)
+    assert source.settings["partitions"] == [None, "PT_Gone"] and source.settings["unassigned"] is True
+    offered = boxes(after(client, saved), "partition")
+    assert offered["<None>"] == ("<None> (1 DN)", True) and offered["PT_Gone"][1]
+    assert "not found in CUCM" in offered["PT_Gone"][0] and offered["PT_20A"] == ("PT_20A (5 DN)", False)
 
 
 def test_the_preview_equals_what_the_phone_serves_after_saving(web):  # noqa: F811
     client, state, admin = ready(web)
     state.store.add_source(NUMBER, "manual", "Corrections", contacts=[__import__("ciscopdm.contacts").contacts.Contact(
         "Accueil principal", "7101", False, None)])  # placed before: it names 7101
-    shown = html.unescape(post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes",
-                               action="preview", names="{alerting|display|label}\n{dn}", dial="dn").text)
-    table = shown[shown.index("Preview"):]
-    preview = re.findall(r"<td>([^<]*)</td><td>([^<]*)</td><td>[^<]*</td><td>[^<]*</td><td>[^<]*</td>", table)
-    assert ("Accueil principal", "7101") in preview and "already named by a source placed before" in table
-    assert "<td>Accueil principal</td><td>7101</td><td>7101</td><td>PT_20A</td><td>the source “Corrections”, placed before</td>" in table
-    assert "<td>7106</td><td>7106</td><td>7106</td><td>PT_20A</td><td>SEPHHH</td>" in table
+    shown = read(post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes",
+                      action="preview", names="{alerting|display|label}\n{dn}", dial="dn"))
+    rows = cells(shown, "Preview")
+    preview = [(row[0], row[1]) for row in rows]
+    assert shown.status_code == 200 and shown.values["Source Name"] == "Postes" and boxes(shown, "partition")["PT_20A"][1]
+    assert ("Accueil principal", "7101") in preview
+    assert "already named by a source placed before" in shown.groups["Preview"].text
+    assert ["Accueil principal", "7101", "7101", "PT_20A", "the source “Corrections”, placed before"] in rows
+    assert ["7106", "7106", "7106", "PT_20A", "SEPHHH"] in rows
     assert state.store.sources(NUMBER)[-1].kind == "manual"  # nothing saved
     saved = post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes", action="save",
                  names="{alerting|display|label}\n{dn}", dial="dn")
@@ -317,24 +369,25 @@ def test_the_preview_equals_what_the_phone_serves_after_saving(web):  # noqa: F8
 
 def test_the_preview_shows_each_dn_with_its_own_partition(web):  # noqa: F811
     client, state, admin = ready(web)
-    shown = html.unescape(post(client, admin, "/ui/n/33140000101/src/new", ["PT_20A", "PT_30A"], kind="cucm_lines",
-                               action="preview", names="{alerting}", dial="dn").text)
-    assert "<td>Accueil 30A</td><td>7101</td><td>7101</td><td>PT_30A</td><td>SEPFFF</td>" in shown
-    assert "<td>Accueil</td><td>7101</td><td>7101</td><td>PT_20A</td><td>SEPCCC</td>" in shown
+    rows = cells(read(post(client, admin, "/ui/n/33140000101/src/new", ["PT_20A", "PT_30A"], kind="cucm_lines",
+                           action="preview", names="{alerting}", dial="dn")), "Preview")
+    assert ["Accueil 30A", "7101", "7101", "PT_30A", "SEPFFF"] in rows
+    assert ["Accueil", "7101", "7101", "PT_20A", "SEPCCC"] in rows
 
 
 def test_a_preview_without_entries_says_the_stored_ones_would_stay(web):  # noqa: F811
     client, state, admin = ready(web)
     sid = add_lines(state)
     asyncio.run(state.refresh_sources())
-    shown = html.unescape(post(client, admin, f"/ui/src/{sid}/save", ["PT_Vide"], name="Postes", action="preview",
-                               names="{dn}", dial="dn", revision="0", dir=NUMBER).text)
+    shown = read(post(client, admin, f"/ui/src/{sid}/save", ["PT_Vide"], name="Postes", action="preview",
+                      names="{dn}", dial="dn", revision="0", dir=NUMBER)).groups["Preview"].text
     assert "the 4 current entries would be kept" in shown and "No entry." not in shown
     post(client, admin, f"/ui/src/{sid}/save", ["PT_Vide"], name="Postes", action="save", names="{dn}", dial="dn",
          revision="0", dir=NUMBER)
     source = state.store.source(sid)
     assert source.contacts == 4 and source.status == "error" and "delete it" in source.message
-    assert "in error</b> (see the note)" in html.unescape(client.get(f"/ui/src/{sid}").text)
+    shown = page(client, f"/ui/src/{sid}")
+    assert shown.values["State"] == "in error (see the note)" and shown.values["Note"] == source.message
 
 
 def test_a_refused_partition_list_marks_no_partition_as_gone(web, tmp_path, capsys, monkeypatch):  # noqa: F811
@@ -342,8 +395,9 @@ def test_a_refused_partition_list_marks_no_partition_as_gone(web, tmp_path, caps
     sid = add_lines(state)
     refused = catalog_from_rows(ROWS, partition_rows=(), users_read=False, refused=("partitions",))
     state.catalog = refused
-    page = html.unescape(client.get(f"/ui/src/{sid}").text)
-    assert "CUCM refused the list of partitions" in page and "not found in CUCM" not in page
+    shown = page(client, f"/ui/src/{sid}")
+    assert "CUCM refused the list of partitions" in " ".join(text for _, text in shown.status)
+    assert "not found in CUCM" not in shown.root.text
 
     async def fake_load(axl, *, need_lines, need_users):
         return refused
@@ -372,13 +426,23 @@ def test_an_invalid_template_keeps_the_form(web):  # noqa: F811
     client, state, admin = ready(web)
     refused = post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes", action="save",
                    names="{prenom}", fixes="bad", dial="dn")
-    page = html.unescape(refused.text)
-    assert refused.status_code == 400 and "unknown field {prenom}" in page
-    assert ">{prenom}</textarea>" in page and re.search(r'value="PT_20A"\s+checked', page)
+    shown = read(refused)
+    assert refused.status_code == 400 and "unknown field {prenom}" in shown.problems["names"] and shown.focus == "names"
+    assert shown.root.first("textarea", id="names").text.strip() == "{prenom}" and boxes(shown, "partition")["PT_20A"][1]
+    assert shown.root.first("textarea", id="fixes").text.strip() == "bad"
     assert state.store.sources(NUMBER) == []
     bad_fix = post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", action="save", names="{dn}",
                    fixes="Accueil;7101", dial="dn")
-    assert bad_fix.status_code == 400 and "Corrections, line 1" in html.unescape(bad_fix.text)
+    shown = read(bad_fix)
+    assert bad_fix.status_code == 400 and shown.problems["fixes"].startswith("Line 1: “Accueil” is not a number")
+    assert "1 line of Corrections to correct (under the text): nothing was saved." in shown.status[0][1]
+    many = read(post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", action="save", names="{dn}",
+                     fixes="Accueil;7101\n" * 23, dial="dn"))
+    assert "23 lines of Corrections to correct" in many.status[0][1]
+    assert "Line 20: " in many.problems["fixes"] and "Line 21: " not in many.problems["fixes"]
+    assert many.problems["fixes"].endswith("… and 3 others")
+    nothing = post(client, admin, "/ui/n/33140000101/src/new", [], kind="cucm_lines", action="save", names="{dn}", dial="dn")
+    assert nothing.status_code == 400 and set(read(nothing).problems) == {"partition"}
 
 
 def test_the_source_page_edits_the_definition_with_its_revision(web):  # noqa: F811
@@ -386,15 +450,16 @@ def test_the_source_page_edits_the_definition_with_its_revision(web):  # noqa: F
     post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes", action="save",
          names="{alerting|display|label}\n{dn}", dial="dn")
     (source,) = state.store.sources(NUMBER)
-    page = html.unescape(client.get(f"/ui/src/{source.id}").text)
-    assert "Read CUCM Again" in page and "up to date" in page and '<input type="hidden" name="revision" value="0">' in page
+    shown = page(client, f"/ui/src/{source.id}")
+    assert shown.status == [("info", texts.ADDED)] and dict(shown.form("pageform")[2])["revision"] == "0"
+    assert "Read CUCM Again" in shown.values["Updated"] and shown.values["State"].startswith("up to date: computed from CUCM")
     assert source.contacts == 4
     done = post(client, admin, f"/ui/src/{source.id}/save", ["PT_20A", "PT_30A"], name="Postes", action="save",
                 names="{alerting}\n{dn}", dial="dn", revision="0", dir=NUMBER)
     assert done.status_code == 303 and state.store.source(source.id).contacts == 6
     late = post(client, admin, f"/ui/src/{source.id}/save", name="Postes", action="save", names="{dn}", dial="dn",
                 revision="0", dir=NUMBER)
-    assert late.status_code == 409 and "changed meanwhile" in html.unescape(late.text)
+    assert late.status_code == 409 and "changed meanwhile" in read(late).status[0][1]
     assert state.store.source(source.id).contacts == 6
 
 
@@ -403,11 +468,11 @@ def test_read_cucm_again_runs_the_job_at_most_once_a_minute(web):  # noqa: F811
     sid = add_lines(state)
     first = client.post(f"/ui/src/{sid}/refresh", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
     assert first.status_code == 303 and state._sources_wake.is_set()
-    assert "CUCM is being read again now" in html.unescape(client.get(f"/ui/src/{sid}").text)
+    assert "CUCM is being read again now" in " ".join(text for _, text in after(client, first).status)
     state._sources_wake.clear()
     state._sources_ran_at = __import__("time").monotonic()
-    client.post(f"/ui/src/{sid}/refresh", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
-    assert not state._sources_wake.is_set() and "less than a minute" in html.unescape(client.get(f"/ui/src/{sid}").text)
+    again = client.post(f"/ui/src/{sid}/refresh", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
+    assert not state._sources_wake.is_set() and "less than a minute" in " ".join(text for _, text in after(client, again).status)
 
 
 # ----- command line --------------------------------------------------------------------------

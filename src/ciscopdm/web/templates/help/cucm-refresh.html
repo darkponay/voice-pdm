@@ -1,29 +1,14 @@
 <h2>CUCM Refresh Settings</h2>
 <p>System > CUCM Refresh Settings sets how often Cisco PDM reads CUCM's phones, lines and registrations. CUCM's address and the
 account that reads it are set on Cisco Apps Administration (see its <a href="{{ apps_help }}/cucm-settings">CUCM
-Settings</a>). The page works as every settings page (Save, Value, Restart Cisco PDM to Apply): see
+Settings</a>). The buttons are the same on every settings page: see
 <a href="{{ help_url }}/settings-pages">How the Settings Pages Work</a>.</p>
+{%- import "ciscoapps/fields.html" as kit with context %}
+{%- for legend, fields in groups %}
 
-<h3>Fields</h3>
-<dl>
-  <dt>Phone and Line Refresh (seconds)</dt>
-  <dd>The interval between two complete readings of the phones, lines and users through AXL (60 at
-    least). It does not set when the directory sync job runs: its passes read CUCM afresh at their own interval,
-    Directory Sync Interval (Minutes) on <a href="{{ help_url }}/phone-settings">Phone Settings</a>.</dd>
-  <dt>Registration Refresh (seconds)</dt>
-  <dd>The interval between two readings, through RisPort70, of each phone's IP address (30 at least).</dd>
-  <dt>Registration Validity (seconds)</dt>
-  <dd>How long the IP addresses read stay in use when RisPort70 no longer answers (at least twice the
-    registration refresh). After that, phones are told the service is unavailable.</dd>
-  <dt>RisPort70 Nodes</dt>
-  <dd>The CUCM servers asked where the phones are registered, tried in order, one per line. Empty: the publisher, which
-    answers for the whole cluster. As these servers get the account's password, each must be a server of this cluster
-    (Cisco Unified CM Administration > System > Server), and it is tested before the page is saved. Another publisher on
-    Cisco Apps Administration empties this field.</dd>
-  <dt>A User's Phones</dt>
-  <dd>Which phones belong to a CUCM user, as the Users column of the line directories' list shows them: the
-    phones they own (Owner User ID), the phones they control (Controlled Devices), or either one.</dd>
-</dl>
+<h3>{{ legend }}</h3>
+{{ kit.descriptions(fields) }}
+{%- endfor %}
 
 <h3>When CUCM refuses the account's password</h3>
 <p>If the account is locked or its password changed in CUCM, Cisco PDM stops reading CUCM, says on every

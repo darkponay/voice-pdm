@@ -1,15 +1,25 @@
 """The CUCM IP Phone Services of additional directories, and their subscriptions (read-only)."""
 
 import asyncio
-import html
 import itertools
 import uuid
 
+from ciscoapps_client import pages, texts
+
 from ciscopdm.cucm import services as services_module
 from ciscopdm.cucm.services import build_services, directory_key, load_services, normalize_uuid, service_url
-from ciscopdm.web import views as views_module
 from tests.conftest import K1, K2, K3
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    ORIGIN,
+    after,
+    confirm,
+    csrf_of,
+    login,
+    new_form,
+    page,
+    web,
+)
 
 URL = "http://svc.example.net/pdm"
 U1 = "b0000000-0000-4000-8000-000000000001"
@@ -275,28 +285,46 @@ def shared_with_services(state, services=SERVICES, subscriptions=SUBSCRIPTIONS):
     state.services = build_services(services, subscriptions)
 
 
+def subscriptions(shown):
+    """The rows of “Subscriptions in CUCM”."""
+    return [[td.text for td in tr.all("td")] for tr in shown.groups["Subscriptions in CUCM"].all("tr") if tr.all("td")]
+
+
+def published(client):
+    """The list's “CUCM Service” column: {display name: where it is published}"""
+    shown = page(client, "/ui/s/")
+    assert shown.headings == ["Display Name", "ID", "Sources", "Contacts", "CUCM Service"]
+    return {row[0]: row[-1] for row in shown.rows}
+
+
 def test_the_page_shows_the_service_and_its_subscribers(web):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state)
     login(client)
-    page = html.unescape(client.get(f"/ui/s/{K1}").text)
-    assert "Service:</th><td><b>Fournisseurs</b>" in page and "those subscribed to it (3)" in page
-    assert "3 devices subscribed in CUCM" in page and "Subscriptions in CUCM" in page
-    assert "<td>SEP000000000002</td>" in page and "<td>Poste SEP000000000002</td>" in page and "DP_HQ" in page
-    assert "Extension Mobility Profile" in page
-    assert ("subscription to an old URL (http://old/pdm/phone/dir?d=" + K1 + "): “Update Subscriptions” "
-            "in CUCM; Service URL button 2") in page
-    assert page.count("old URL") == 1  # 1 of 3 is stale
-    assert "is not Cisco PDM's" not in page and "Read from CUCM:" in page and 'form="refreshform"' in page
+    shown = page(client, f"/ui/s/{K1}")
+    service = shown.groups["Phone Service “Fournisseurs”"].text
+    assert shown.values["Service"] == "Fournisseurs" and shown.values["Phones"] == "those subscribed to it (3)"
+    assert shown.values["Visible On"] == "3 devices subscribed in CUCM"
+    rows = {row[0]: row[1:] for row in subscriptions(shown)}
+    assert rows["SEP000000000002"] == ["Poste SEP000000000002", "Cisco 8845", "DP_HQ", "Phone", ""]
+    assert rows["UDP_dlee"][3] == "Extension Mobility Profile"
+    assert rows["SEP000000000001"][4] == ("subscription to an old URL (http://old/pdm/phone/dir?d=" + K1 + "): “Update "
+                                          "Subscriptions” in CUCM; Service URL button 2")
+    assert shown.root.text.count("old URL") == 1  # 1 of 3 is stale
+    assert "is not Cisco PDM's" not in service and "Read from CUCM" in shown.values
+    assert ("post", f"{BASE}/s/{K1}/cucm/refresh") in [
+        (f.attrs["method"], f.attrs["action"]) for f in shown.root.all("form")]
 
-    urgences = html.unescape(client.get(f"/ui/s/{K2}").text)
-    assert "all (Enterprise Subscription)" in urgences and "all phones (Enterprise Subscription)" in urgences
-    assert "Its URL is not Cisco PDM's: http://10.0.0.5/pdm/phone/dir?d=" in urgences
-    assert "CUCM has no subscriptions to list" in urgences
+    urgences = page(client, f"/ui/s/{K2}")
+    assert urgences.values["Phones"] == "all (Enterprise Subscription)"
+    assert urgences.values["Visible On"] == "all phones (Enterprise Subscription)"
+    assert "Its URL is not Cisco PDM's: http://10.0.0.5/pdm/phone/dir?d=" in urgences.groups["Phone Service “Urgences”"].text
+    assert "CUCM has no subscriptions to list" in urgences.groups["Subscriptions in CUCM"].text
 
-    clients = html.unescape(client.get(f"/ui/s/{K3}").text)
-    assert "No CUCM phone service opens this directory" in clients and "Subscriptions in CUCM" not in clients
-    assert "no phone: no CUCM service opens it" in clients
+    clients = page(client, f"/ui/s/{K3}")
+    assert "no CUCM phone service opens this directory" in clients.values["Service"]
+    assert "Subscriptions in CUCM" not in clients.groups
+    assert clients.values["Visible On"] == "no phone: no CUCM service opens it"
 
 
 def test_a_service_moved_to_another_directory_is_shown_where_its_phones_still_go(web):  # noqa: F811
@@ -305,28 +333,28 @@ def test_a_service_moved_to_another_directory_is_shown_where_its_phones_still_go
     subs = [sub_row(U1, "SEP000000000001", url=service_url(URL, K1))]
     shared_with_services(state, services, subs)
     login(client)
-    page = html.unescape(client.get(f"/ui/s/{K1}").text)
-    assert "1 device subscribed in CUCM" in page and "Its URL no longer opens this directory" in page
-    assert "its service now opens another URL: shows it until “Update Subscriptions”" in page
-    k2 = html.unescape(client.get(f"/ui/s/{K2}").text)
-    assert "no device is subscribed to its service" in k2 and "will show it only after “Update Subscriptions”" in k2
-    listed = html.unescape(client.get("/ui/s/").text)
-    assert "<td>1 device</td>" in listed and "<td>0 devices</td>" in listed
-    asked = html.unescape(
-        client.post(f"/ui/s/{K1}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN).text
-    )
-    assert "“Fournisseurs”: now opens another URL, but subscriptions keep the old one" in asked
-    assert "Update Subscriptions" in asked and 'name="cucm"' not in asked  # not deleted with K1: it opens K2
+    shown = page(client, f"/ui/s/{K1}")
+    assert shown.values["Visible On"] == "1 device subscribed in CUCM"
+    assert "Its URL no longer opens this directory" in shown.groups["Phone Service “Fournisseurs”"].text
+    assert "its service now opens another URL: shows it until “Update Subscriptions”" in subscriptions(shown)[0][-1]
+    k2 = page(client, f"/ui/s/{K2}")
+    assert "no device is subscribed to its service" in k2.values["Visible On"]
+    assert "will show it only after “Update Subscriptions”" in subscriptions(k2)[0][-1]
+    assert published(client) == {"Fournisseurs": "1 device", "Urgences": "0 devices", "Clients": "Not Published"}
+    asked = page(client, f"/ui/s/{K1}/delete")
+    assert asked.values["CUCM Services"] == "“Fournisseurs”: now opens another URL, but subscriptions keep the old one"
+    assert "click “Update Subscriptions” in CUCM" in " ".join(text for _, text in asked.status)
+    assert asked.root.first("input", id="cucm") is None  # not deleted with K1: it opens K2
 
 
 def test_before_cucm_is_read_the_page_says_so(web):  # noqa: F811
     client, state, _, admin = web
     key = state.store.add_shared("Fournisseurs")
     login(client)
-    page = html.unescape(client.get(f"/ui/s/{key}").text)
-    assert "Cisco PDM has not read CUCM's services yet" in page and "Read from CUCM:</th><td>not yet" in page
-    listed = html.unescape(client.get("/ui/s/").text)
-    assert "<td>?</td>" in listed and "<td>Not Published</td>" not in listed  # the list's “CUCM Service” column
+    shown = page(client, f"/ui/s/{key}")
+    assert shown.values["Service"] == "Cisco PDM has not read CUCM's services yet"
+    assert shown.values["Read from CUCM"].startswith("not yet")
+    assert published(client) == {"Fournisseurs": "?"}
 
 
 def test_a_disabled_service_and_a_wrong_type_are_flagged(web):  # noqa: F811
@@ -334,20 +362,22 @@ def test_a_disabled_service_and_a_wrong_type_are_flagged(web):  # noqa: F811
     rows = [service_row(U1, "Fournisseurs", service_url(URL, K1), enabled="f", servicetype="0")]
     shared_with_services(state, rows, [sub_row(U1, "SEP000000000001"), sub_row(U1, "SEP000000000002")])
     login(client)
-    page = html.unescape(client.get(f"/ui/s/{K1}").text)
-    assert "(disabled: on no phone)" in page and "is not “Directories”" in page
-    assert "no phone: its service is disabled in CUCM" in page and "none (service disabled)" in page
-    assert page.count("service disabled: does not show it") == 2
-    assert "<td>Disabled</td>" in html.unescape(client.get("/ui/s/").text)
+    shown = page(client, f"/ui/s/{K1}")
+    assert shown.values["Service"] == "Fournisseurs (disabled: on no phone)"
+    assert "is not “Directories”" in shown.groups["Phone Service “Fournisseurs”"].text
+    assert shown.values["Visible On"] == "no phone: its service is disabled in CUCM"
+    assert shown.values["Phones"] == "none (service disabled)"
+    assert [row[-1] for row in subscriptions(shown)] == [
+        "service disabled: does not show it; subscription to an old URL (empty): “Update Subscriptions” in CUCM"] * 2
+    assert published(client)["Fournisseurs"] == "Disabled"
 
 
 def test_the_list_shows_where_each_directory_is_published(web):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state)
     login(client)
-    page = html.unescape(client.get("/ui/s/").text)
-    assert ">CUCM Service</a></th>" in page  # a column header: a link that sorts by it
-    assert "<td>3 devices</td>" in page and "<td>All Phones</td>" in page and "<td>Not Published</td>" in page
+    assert published(client) == {"Clients": "Not Published", "Fournisseurs": "3 devices", "Urgences": "All Phones"}
+    assert page(client, "/ui/s/").link("CUCM Service").startswith(f"{BASE}/s/?")  # it sorts by it
 
 
 def test_refresh_reads_cucm_again(web):  # noqa: F811
@@ -368,15 +398,15 @@ def test_a_failed_refresh_says_why(web):  # noqa: F811
     state.axl = Down()
     login(client)
     client.post(f"/ui/s/{K1}/cucm/refresh", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
-    page = html.unescape(client.get(f"/ui/s/{K1}").text)
-    assert "Reading CUCM's services failed: CUCM down" in page
-    assert "those subscribed to it (3)" in page  # the last good data
+    shown = page(client, f"/ui/s/{K1}")
+    assert shown.status == [("error", "Reading CUCM's services failed: CUCM down")]
+    assert shown.values["Phones"] == "those subscribed to it (3)"  # the last good data
 
 
 def test_a_slow_refresh_answers_before_the_proxy_gives_up(web, monkeypatch):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state)
-    monkeypatch.setattr(views_module, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     class Slow:
         async def sql_all(self, query, page_size=2000, *, key=None):
@@ -387,7 +417,7 @@ def test_a_slow_refresh_answers_before_the_proxy_gives_up(web, monkeypatch):  # 
     login(client)
     done = client.post(f"/ui/s/{K1}/cucm/refresh", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN)
     assert done.status_code == 303
-    assert "CUCM is not answering yet" in html.unescape(client.get(f"/ui/s/{K1}").text)
+    assert "CUCM is not answering yet" in after(client, done).status[0][1]
 
 
 def test_deleting_names_the_service_left_in_cucm(web):  # noqa: F811
@@ -395,18 +425,15 @@ def test_deleting_names_the_service_left_in_cucm(web):  # noqa: F811
     shared_with_services(state)
     state.axl = FakeAxl()  # Cisco PDM can write: it offers to delete the service too
     login(client)
-    asked = html.unescape(
-        client.post(f"/ui/s/{K1}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN).text
-    )
-    assert "“Fournisseurs” (3 subscriptions)" in asked and "also delete its service in CUCM" in asked
-    assert '<input type="checkbox" name="cucm" value="1" checked>' in asked
+    asked = page(client, f"/ui/s/{K1}/delete")
+    assert asked.values["CUCM Services"] == "“Fournisseurs” (3 subscriptions)"
+    assert asked.values["Also delete these services from CUCM, with their subscriptions"] == "Yes"  # ticked
+    assert "CUCM restarts the phones that are subscribed" in " ".join(text for _, text in asked.status)
     # Left unticked: the directory goes, its service stays in CUCM.
-    client.post(f"/ui/s/{K1}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"}, headers=ORIGIN)
-    assert "Also delete its service “Fournisseurs” in CUCM" in html.unescape(client.get("/ui/s/").text)
-    asked = html.unescape(
-        client.post(f"/ui/s/{K3}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin)}, headers=ORIGIN).text
-    )
-    assert "CUCM Service:</th><td>none" in asked and "service in CUCM" not in asked  # nothing to delete there
-    client.post(f"/ui/s/{K3}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"}, headers=ORIGIN)
-    page = html.unescape(client.get("/ui/s/").text)
-    assert "<td>Additional directory “Clients” deleted.</td>" in page
+    listed = after(client, confirm(client, asked, cucm="0"))
+    (warning,) = [text for kind, text in listed.status if kind == "warning"]
+    assert warning.startswith("Delete “Fournisseurs” in CUCM too (Device > Device Settings > Phone Services)")
+    assert ("info", texts.DELETED) in listed.status and not state.axl.queries
+    asked = page(client, f"/ui/s/{K3}/delete")
+    assert asked.values["CUCM Services"] == "none" and asked.root.first("input", id="cucm") is None  # nothing to delete there
+    assert after(client, confirm(client, asked)).status == [("info", texts.DELETED)]

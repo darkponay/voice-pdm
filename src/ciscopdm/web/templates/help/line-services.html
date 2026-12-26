@@ -62,7 +62,7 @@ writes them, in 24-hour time: "30 November 2026 17:16:43 CET" in the list and fo
 "11/30/2026 17:16:43" on a job's page.</p>
 <dl>
   <dt>Select All</dt>
-  <dd>Check every job's check box (the page is shown again).</dd>
+  <dd>Check every job's check box.</dd>
   <dt>Start Processing</dt>
   <dd>Offered while the job is on hold. One click, with no question, as in CUCM: Cisco PDM then writes to CUCM by
     itself, at any time, with no limit on the number of phones: each change in CUCM or in Cisco PDM restarts the
@@ -114,7 +114,7 @@ Id no longer in the list (only the last 20 runs are kept) goes back to the list,
     empty for the job not executed yet, and for a run stored before the version that keeps it) and who last
     modified it (the Last User: empty for the job not executed yet).</dd>
   <dt>Job Results</dt>
-  <dd>A run's one row; none for the job not executed yet. Job Launched Date Time: when the run began. Job Result
+  <dd>A run's one row; the job not executed yet has none. Job Launched Date Time: when the run began. Job Result
     Status: Success (everything it selected is done), Incomplete (writes left for the next run, or a write CUCM
     refused), Stopped (a Stop, or a command-line run that stopped on a surprise), Braked (the job stopped itself)
     or Failed (its reads failed: nothing was written). Any result but Success makes the job InComplete, and the

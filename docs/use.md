@@ -152,7 +152,7 @@ The list shows the state of each directory:
 | State | Meaning |
 |---|---|
 | In Service | a line in CUCM has the number |
-| No Line | no line has the number any more. The directory stays, until you open it and click **Delete** |
+| No Line | no line has the number any more. The directory stays, until you delete it: check it in the list, then **Delete Selected**, or open it, then **Delete** |
 | To Check | Cisco PDM could not read the lines of the device profiles: nothing can be deleted meanwhile |
 
 A directory whose number is still on a line cannot be deleted: delete its sources to empty it.
@@ -164,7 +164,7 @@ An additional directory is a CUCM IP Phone Service of its own. CUCM decides whic
 1. Open **Directory > Additional Directory**, then **Add New**.
 2. Type its **Display Name on Phone**, then **Save**. Its page opens. 50 can be created.
 3. [Give it its entries](#give-a-directory-its-entries).
-4. Under **CUCM Service**, check the **Service Name**: it is the name in the phones' list.
+4. Under **Publish to CUCM**, check the **Service Name**: it is the name in the phones' list.
 5. **On All Phones** puts it on every phone (Enterprise Subscription). CUCM takes this choice only now, when the service
    is created.
 6. Click **Publish to CUCM**. A page shows what will be written: confirm it.
@@ -183,7 +183,8 @@ Later, on the same page:
 - **To rename or disable the service**: change it, then **Update in CUCM**. After a new name, use **Update
   Subscriptions** on the service's page in CUCM: each phone keeps a copy of the old one.
 - **To take it off the phones and keep it**: **Delete from CUCM**. CUCM restarts the phones that were subscribed to it.
-- **To delete it**: **Delete** in the toolbar. The next page offers to delete its CUCM service too.
+- **To delete it**: **Delete** in the toolbar. The next page offers to delete its CUCM service too. In the list,
+  **Delete Selected** deletes those you check.
 
 To make the service by hand in CUCM, `cisco-pdm additional url ID` prints the values to type.
 
@@ -253,12 +254,13 @@ It prints what it would send, and the command that sends it.
 
 ## Change a setting
 
-1. Open **System > Phone Settings** or **System > CUCM Refresh Settings**. "Value:", under each field, says where the
-   value comes from: the database (set here) or the default. Each field: [Settings](reference.md#settings).
+1. Open **System > Phone Settings** or **System > CUCM Refresh Settings**. A click on the name of a setting opens its
+   description. **Suggested Value** is its default. All of them: [Settings](reference.md#settings).
 2. Change the fields, then **Save**. A value that cannot work is not saved, and the page says why.
-3. Click **Restart Cisco PDM to Apply**. Nobody is logged out. The phones wait a few seconds.
+3. **Settings to Apply** lists what is saved and not in use yet. Click **Restart Cisco PDM to Apply**. Nobody is logged
+   out. The phones wait a few seconds.
 
-**Revert to the Default Value**, next to a field, gives it its default at the next **Save**.
+**Set to Default** puts the suggested values in the fields. Nothing is saved before **Save**.
 
 A Stalwart server is used within seconds, without a restart. Its name cannot be changed: add a new server instead.
 

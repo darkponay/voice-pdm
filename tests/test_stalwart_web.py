@@ -7,12 +7,12 @@ when the personal directories and “Link” were removed.)"""
 from __future__ import annotations
 
 import asyncio
-import html
 import logging
-import re
 import time
 
 import pytest
+from ciscoapps_client import pages, texts
+from ciscoapps_client.reading import read
 
 from ciscopdm.config import StalwartConfig
 from ciscopdm.contacts import Contact
@@ -22,9 +22,20 @@ from ciscopdm.web.linelist import line_rows
 from tests.test_access import INV
 from tests.test_stalwart import PASSWORD, URL, USER, FakeStalwart, card, make_client
 from tests.test_users import FakeAxl
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, no_inline_script, web  # noqa: F401 - pytest fixture
+from ciscopdm.web import views
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    ORIGIN,
+    csrf_of,
+    login,
+    new_form,
+    no_inline_script,
+    page,
+    web,
+)
 
 SERVER = StalwartConfig("lab", URL, USER)
+BOOKS = f"{BASE}/stalwart"
 # Someone's contacts: none of these may ever reach the log.
 SECRETS = ("Bob Durand", "+33612345678", "06 12 34 56 78", "Carole Petit", "+33698765432", "6 98 76 54 32")
 
@@ -97,14 +108,19 @@ def post(client, admin, path, token=None, **data):
     return client.post(path, data=fields, headers=ORIGIN)
 
 
-def page(client, path):
-    """A page's status and text, unescaped, with its white space as one space (as it reads)."""
-    response = client.get(path)
-    return response.status_code, re.sub(r"\s+", " ", html.unescape(response.text))
+def books_menu(menus):
+    """Is “Stalwart Address Book” in the Directory menu?"""
+    return ("Stalwart Address Book", BOOKS) in menus["Directory"]
 
 
-def menu_of(text):
-    return text[text.index('<nav class="menubar"'): text.index("</nav>")]
+def said(client, path):
+    """What the Status box of a page says, its lines one after the other."""
+    return " ".join(line for _kind, line in page(client, path).status)
+
+
+def choices(shown, name):
+    """What a drop-down offers: {value: text}"""
+    return {o.attrs["value"]: o.text for o in shown.root.first("select", id=name).all("option")}
 
 
 def server(state):
@@ -120,22 +136,19 @@ def read_books(state):
 
 def test_the_menu_offers_stalwart_books_only_with_a_server(plain, monkeypatch):
     client, state, admin = plain
-    _, text = page(client, "/ui/n/")
-    menu = menu_of(text)
-    assert f"{BASE}/u/" not in menu and "personal" not in menu.lower()  # the personal directories were removed
-    assert "Stalwart Address Book" not in menu
-    assert f'<a href="{BASE}/stalwart/servers">Stalwart Servers</a>' in menu  # where to add one: always there
-    assert len(re.findall(r'class="navbutton"', text)) == 3  # System, Directory, Help, as in CUCM
+    menus = page(client, "/ui/n/").menus
+    assert "personal" not in str(menus).lower()  # the personal directories were removed
+    assert not books_menu(menus) and list(menus) == ["System", "Directory", "Help"]  # as in CUCM
+    assert ("Stalwart Servers", f"{BASE}/stalwart/servers") in menus["System"]  # where to add one: always there
 
     def nothing_without_a_server():
-        status, missing = page(client, "/ui/stalwart")
-        assert status == 404 and "No Stalwart server: add one in System > Stalwart Servers." in missing
-        assert f'<a href="{BASE}/stalwart/servers">System > Stalwart Servers</a>' in missing
-        assert "[[stalwart]]" not in missing and "secret" not in missing
+        missing = page(client, "/ui/stalwart")
+        assert missing.status_code == 404 and views.NO_STALWART in missing.root.text
+        assert missing.related == [("servers", "Stalwart Servers")] and "secret" not in missing.html
         assert post(client, admin, "/ui/stalwart/refresh").status_code == 404
         assert post(client, admin, "/ui/stalwart/link", server="lab", account="b", book="c1",
                     userid="x").status_code == 404
-        assert "Stalwart Address Book" not in menu_of(page(client, "/ui/n/")[1])
+        assert not books_menu(page(client, "/ui/n/").menus)
 
     nothing_without_a_server()
     # The service reads Stalwart (it has a way to build clients), but no server is set yet.
@@ -144,10 +157,9 @@ def test_the_menu_offers_stalwart_books_only_with_a_server(plain, monkeypatch):
     nothing_without_a_server()
     state.store.add_stalwart_server(SERVER, PASSWORD)
     asyncio.run(state.reload_stalwart())
-    menu = menu_of(page(client, "/ui/n/")[1])
-    assert f'<a href="{BASE}/stalwart">Stalwart Address Book</a>' in menu
-    assert f'<a href="{BASE}/stalwart/servers">Stalwart Servers</a>' in menu
-    assert page(client, "/ui/stalwart")[0] == 200
+    menus = page(client, "/ui/n/").menus
+    assert books_menu(menus) and ("Stalwart Servers", f"{BASE}/stalwart/servers") in menus["System"]
+    assert page(client, "/ui/stalwart").status_code == 200
 
 
 OLD_KEY = "u7m2q9x4tz3bk"  # a personal directory's key, before they were removed
@@ -186,7 +198,7 @@ def test_shared_keys_are_never_line_directories(plain):
     assert all(r.number.startswith("+") for r in rows) and shared not in {r.number for r in rows}
     assert line_rows(None, [DirectoryRow(shared, "Commun", 1, 1), DirectoryRow("+33999999999", None, 0, 0)],
                      "both")[0].number == "+33999999999"
-    assert shared not in page(client, "/ui/n/")[1]
+    assert shared not in page(client, "/ui/n/").html
 
 
 # ----- the “Stalwart Address Book” source kind ------------------------------------------------------
@@ -205,8 +217,7 @@ def test_a_shared_directory_deleted_while_a_book_is_added(lab, monkeypatch):
     monkeypatch.setattr(state.store, "add_source", deleted_first)
     response = post(client, admin, f"/ui/s/{key}/src/new", kind="stalwart", book="lab|b|c1")
     assert response.status_code == 303 and response.headers["location"] == f"{BASE}/s/"
-    text = page(client, "/ui/s/")[1]
-    assert "This additional directory was changed or deleted meanwhile: nothing was saved." in text
+    assert "This additional directory was changed or deleted meanwhile: nothing was saved." in said(client, "/ui/s/")
     assert state.store.stalwart_sources() == []
 
 
@@ -214,11 +225,11 @@ def test_the_stalwart_kind_is_offered_only_with_a_server(plain, monkeypatch):
     client, state, admin = plain
 
     def not_offered():
-        text = page(client, "/ui/n/33140000101/src/new")[1]
-        assert "Stalwart Address Book" not in text
-        assert "Source Type" in page(client, "/ui/n/33140000101/src/new?kind=stalwart")[1]  # back to step 1
+        assert "stalwart" not in choices(page(client, "/ui/n/33140000101/src/new"), "kind")
+        # Back to the first step.
+        assert "stalwart" not in choices(page(client, "/ui/n/33140000101/src/new", kind="stalwart"), "kind")
         refused = post(client, admin, "/ui/n/33140000101/src/new", kind="stalwart", book="lab|b|c1")
-        assert refused.status_code == 400 and "Choose the source's type." in html.unescape(refused.text)
+        assert refused.status_code == 400 and read(refused).problems == {"kind": texts.required("Source Type")}
         assert state.store.sources() == []
 
     not_offered()
@@ -226,20 +237,20 @@ def test_the_stalwart_kind_is_offered_only_with_a_server(plain, monkeypatch):
     not_offered()
     state.store.add_stalwart_server(SERVER, PASSWORD)
     asyncio.run(state.reload_stalwart())
-    assert '<option value="stalwart">Stalwart Address Book</option>' in page(client, "/ui/n/33140000101/src/new")[1]
+    assert choices(page(client, "/ui/n/33140000101/src/new"), "kind")["stalwart"] == "Stalwart Address Book"
 
 
 def test_add_a_book_as_a_source(lab, caplog):
     client, state, admin, fake = lab
     key = state.store.add_shared("Perso")
-    step1 = page(client, f"/ui/s/{key}/src/new")[1]
-    assert '<option value="stalwart">Stalwart Address Book</option>' in step1 and "“Stalwart Address Book”: an address book" in step1
-    status, text = page(client, f"/ui/s/{key}/src/new?kind=stalwart")  # never read yet: read now
-    assert status == 200 and server(state).discovery is not None and "AddressBook/get" in fake.calls
-    assert '<option value="lab|b|c1">Alice Martin (alice@example.test): “Contacts” on lab</option>' in text
-    assert "lab|w|c5" not in text  # shared with more rights: not offered
-    assert 'placeholder="the address book name"' in text and "every 10 minutes" in text
-    assert "for one person's address book, subscribe only that person's phones" in text and "personal" not in text.lower()
+    assert choices(page(client, f"/ui/s/{key}/src/new"), "kind")["stalwart"] == "Stalwart Address Book"
+    shown = page(client, f"/ui/s/{key}/src/new", kind="stalwart")  # never read yet: read now
+    assert shown.status_code == 200 and server(state).discovery is not None and "AddressBook/get" in fake.calls
+    offered = choices(shown, "book")
+    assert offered["lab|b|c1"] == "Alice Martin (alice@example.test): “Contacts” on lab"
+    assert "lab|w|c5" not in offered  # shared with more rights: not offered
+    assert "(empty: the address book's name)" in shown.root.text
+    assert "for one person's address book, subscribe only that person's phones" in shown.root.text
     with caplog.at_level(logging.DEBUG, logger="ciscopdm"):
         done = post(client, admin, f"/ui/s/{key}/src/new", kind="stalwart", book="lab|b|c1", name="")
     (source,) = state.store.sources(key)
@@ -249,14 +260,15 @@ def test_add_a_book_as_a_source(lab, caplog):
     assert source.settings == book_settings("lab", "b", "c1", "alice@example.test")
     assert "added “Stalwart Address Book” source" in caplog.text and "account b, book c1" in caplog.text
     assert not any(secret in caplog.text for secret in SECRETS)
-    status, text = page(client, f"/ui/src/{source.id}")
-    assert status == 200 and "Source “Contacts” added: 1 entry." in text
-    assert "<b>Stalwart Address Book</b>" in text and f"lab ({URL})" in text
-    assert "Alice Martin (alice@example.test)" in text and "<th>Address Book:</th><td>Contacts</td>" in text
-    assert "Read Stalwart Again" in text and "Read CUCM Again" not in text and 'type="file"' not in text
-    assert "up to date: read from Stalwart every 10 minutes" in text and "Bob Durand" in text
-    assert '<option value="stalwart">Stalwart Address Books</option>' in text
-    assert "Stalwart Address Book, 1 contact" in page(client, f"/ui/s/{key}")[1]  # “Association”
+    shown = page(client, f"/ui/src/{source.id}")
+    assert shown.status == [("info", texts.ADDED)] and shown.root.first("input", type="file") is None
+    assert [n.text for n in shown.root.all(class_="content-form-button")] == ["Read Stalwart Again"]
+    values = shown.values
+    assert values["Source Type"] == "Stalwart Address Book" and values["Server"] == f"lab ({URL})"
+    assert values["Owner"] == "Alice Martin (alice@example.test)" and values["Address Book"] == "Contacts"
+    assert values["Contacts"] == "1" and "read from Stalwart every 10 minutes" in values["State"]
+    assert "Bob Durand" in shown.root.text and ("stalwart", "Stalwart Address Books") in shown.related
+    assert "Stalwart Address Book, 1 contact" in page(client, f"/ui/s/{key}").root.text  # “Association”
 
 
 def test_a_book_must_still_be_shared_when_it_is_added(lab):
@@ -265,17 +277,19 @@ def test_a_book_must_still_be_shared_when_it_is_added(lab):
 
     def add(book, token=None):
         response = post(client, admin, "/ui/n/33140000101/src/new", token, kind="stalwart", book=book, name="Mon carnet")
-        return response.status_code, html.unescape(response.text)
+        shown = read(response)
+        assert shown.root.first("input", id="name") is None or shown.values["Source Name"] == "Mon carnet"  # as typed
+        return response.status_code, " ".join([*shown.problems.values(), *(line for _, line in shown.status)]), shown
 
-    status, text = add("")
-    assert status == 400 and "Choose the source's address book." in text
+    status, text, _ = add("")
+    assert status == 400 and texts.required("Address Book") in text
     for bad in ("lab|b|nope", "lab|b", "other|b|c1", "lab|w|c5", "lab|b|c1|x"):
-        status, text = add(bad)
+        status, text, _ = add(bad)
         assert status == 400 and "This address book is no longer shared with Cisco PDM" in text, bad
-        assert 'value="Mon carnet"' in text  # the form is shown again, as typed
     server(state).discovery.books.clear()  # the owner stopped sharing it since the page was shown
-    status, text = add("lab|b|c1")
-    assert status == 400 and "This address book is no longer shared" in text and "No address book is shared" in text
+    status, text, shown = add("lab|b|c1")
+    assert status == 400 and "This address book is no longer shared" in text
+    assert shown.values["Address Book"] == views.NO_BOOK and shown.toolbar == []  # nothing to save
     assert state.store.sources() == []
 
 
@@ -296,17 +310,15 @@ def test_a_book_stalwart_cannot_read_now_is_added_and_filled_later(lab):
     done = post(client, admin, "/ui/n/33140000101/src/new", kind="stalwart", book="lab|b|c1")
     (source,) = state.store.sources("+33140000101")
     assert done.status_code == 303 and source.contacts == 0 and source.status == "error"
-    text = page(client, f"/ui/src/{source.id}")[1]
+    text = said(client, f"/ui/src/{source.id}")
     assert "Stalwart could not be read now" in text and "it will be filled at the next reading" in text
-    assert "in error" in text and "Source “Contacts” added" not in text
+    assert "in error" in page(client, f"/ui/src/{source.id}").values["State"]
 
 
 def test_a_book_slower_than_the_page_goes_on(lab, monkeypatch):
     client, state, admin, _ = lab
-    from ciscopdm.web import views
-
     read_books(state)
-    monkeypatch.setattr(views, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     async def slow(source_id):
         await asyncio.sleep(1)
@@ -314,8 +326,8 @@ def test_a_book_slower_than_the_page_goes_on(lab, monkeypatch):
     monkeypatch.setattr(state.stalwart, "fill", slow)
     post(client, admin, "/ui/n/33140000101/src/new", kind="stalwart", book="lab|b|c1")
     (source,) = state.store.sources("+33140000101")
-    text = page(client, f"/ui/src/{source.id}")[1]
-    assert "Stalwart is not answering yet: the reading of the address book goes on" in text and "not read yet" in text
+    shown = page(client, f"/ui/src/{source.id}")
+    assert ("warning", views.BOOK_BUSY) in shown.status and "not read yet" in shown.values["State"]
 
 
 def test_read_stalwart_again_wakes_its_servers_job(lab):
@@ -325,7 +337,7 @@ def test_read_stalwart_again_wakes_its_servers_job(lab):
     def refresh():
         response = post(client, admin, f"/ui/src/{sid}/refresh")
         assert response.status_code == 303 and response.headers["location"] == f"{BASE}/src/{sid}"
-        return page(client, f"/ui/src/{sid}")[1]
+        return page(client, f"/ui/src/{sid}").root.text
 
     assert "Stalwart is being read again now" in refresh() and server(state).wake.is_set()
     server(state).ran_at = time.monotonic()
@@ -339,14 +351,14 @@ def test_read_stalwart_again_wakes_its_servers_job(lab):
     assert "cisco-pdm stalwart reset" not in text and "stalwart_lab" not in text  # no command, no secret file
     other = state.store.add_source("+33140000101", "stalwart", "Ailleurs", settings=book_settings("gone", "b", "c1"))
     response = post(client, admin, f"/ui/src/{other}/refresh")
-    text = page(client, f"/ui/src/{other}")[1]
+    shown = page(client, f"/ui/src/{other}")
     assert response.status_code == 303
-    assert "The Stalwart server “gone” of this source no longer exists in Cisco PDM (System > Stalwart Servers)" in text
-    assert "gone: no longer exists in Cisco PDM (System > Stalwart Servers)" in text
-    assert "<th>Address Book:</th><td>?</td>" in text and "[[stalwart]]" not in text
+    assert ("The Stalwart server “gone” of this source no longer exists in Cisco PDM (System > Stalwart Servers)"
+            in shown.root.text)
+    assert "no longer exists in Cisco PDM" in shown.values["Server"] and shown.values["Address Book"] == "?"
     state.stalwart = None  # when Cisco PDM cannot build Stalwart clients, it knows no server
     post(client, admin, f"/ui/src/{sid}/refresh")
-    assert "“lab” of this source no longer exists in Cisco PDM" in page(client, f"/ui/src/{sid}")[1]
+    assert "“lab” of this source no longer exists in Cisco PDM" in said(client, f"/ui/src/{sid}")
 
 
 def test_a_book_source_is_renamed_never_given_a_file_and_deleted_after_a_question(lab):
@@ -357,9 +369,11 @@ def test_a_book_source_is_renamed_never_given_a_file_and_deleted_after_a_questio
     assert post(client, admin, f"/ui/src/{source.id}/save", name="Les contacts d'Alice").status_code == 303
     assert state.store.source(source.id).label == "Les contacts d'Alice"
     assert state.store.source(source.id).settings == source.settings  # still the same book
-    asked = html.unescape(post(client, admin, f"/ui/src/{source.id}/delete").text)
-    assert "The address book stays in Stalwart: adding it again as a source brings its contacts back." in asked
-    assert "imported again" not in asked
+    asked = page(client, f"/ui/src/{source.id}/delete")
+    assert "The address book stays in Stalwart: added again as a source, it gives them back." in asked.root.text
+    assert "imported again" not in asked.root.text and state.store.source(source.id) is not None
+    assert asked.press(client, "Delete", headers=ORIGIN).status_code == 303
+    assert state.store.source(source.id) is None
 
 
 # ----- “Stalwart Address Books” -------------------------------------------------------------------
@@ -371,32 +385,34 @@ def test_the_books_page_lists_owners_and_books_read_only(lab):
     client, state, admin, fake = lab
     fake.accounts["z"] = {"name": "broken@example.test", "description": "", "read_only": True, "fail": "serverFail",
                           "books": {"c9": {"name": "?", "rights": {"mayRead": True}, "cards": []}}}
-    status, text = page(client, "/ui/stalwart")  # never read yet: read now (Stalwart only)
-    assert status == 200 and state.axl.reads == 0
-    assert "4 address books shared with Cisco PDM read-only" in text
-    assert "<legend>Stalwart “lab”</legend>" in text and f"<td>{URL}</td>" in text
-    assert "<b>cisco-pdm@example.test</b>" in text and "not yet" not in text.split("Read from Stalwart")[1][:80]
-    grid = text[text.index("Address Books Shared with Cisco PDM"):text.index("Address Books Cisco PDM Does Not Read")]
-    assert grid.index("alice@example.test") < grid.index("david.lee") < grid.index("nobody@example.test")
-    columns = grid.replace('<span class="sort-asc"></span>', "")
-    assert "Owner</th><th>Address Book</th><th>Used By</th></tr>" in columns  # no other column
-    assert grid.count("no source") == 4
-    raw = client.get("/ui/stalwart").text
-    assert "/stalwart/link" not in raw and 'name="userid"' not in raw and ">Link<" not in raw and "Link to a CUCM User" not in raw
-    # The page's own forms: “Refresh” only (the others are the frame's: the header's, Related Links).
-    assert re.findall(r'<form method="post" action="([^"]+)"', raw) == [f"{BASE}/logout", f"{BASE}/stalwart/refresh"]
-    content = raw[raw.index('id="refreshform"'):]
-    assert content.count("<input ") == 2 and "<textarea" not in content  # its csrf and form token: nothing to type
-    assert "Personal Directories" not in raw and '<option value="servers" selected>' in raw
-    refused = text[text.index("Address Books Cisco PDM Does Not Read"):]
-    assert "writer@example.test" in refused and "Écrit" in refused and "more rights than reading" in refused
-    assert "Cisco PDM may also write there" in refused and "mayWrite" not in refused  # the rights in words
-    assert "Owners Not Read:" in text and "broken@example.test" not in grid and "z: " in text
-    assert "Share an Address Book with Cisco PDM" in text and "allowDirectoryQueries" in text
-    assert "Account > Address Books > the address book > Sharing" in text
-    assert "They choose Cisco PDM's account, “cisco-pdm@example.test”, as “Read only”" in text
-    assert "add it as a source of an additional directory (“Add a New Source” on the directory's page)" in text
-    assert " style=" not in raw
+    shown = page(client, "/ui/stalwart")  # never read yet: read now (Stalwart only)
+    assert (shown.status_code, shown.title, shown.status) == (200, "Stalwart Address Books", [("info", texts.READY)])
+    assert state.axl.reads == 0 and shown.toolbar == shown.bottom == ["Refresh"]
+    values = shown.values
+    assert (values["Server"], values["Cisco PDM's Account"]) == (URL, "cisco-pdm@example.test")
+    assert "not yet" not in values["Read from Stalwart"]
+    shared = shown.groups["Stalwart “lab”"]
+    assert [th.text for th in shared.all("th")] == ["Owner", "Address Book", "Used By"]  # no other column
+    grid = shared.first("table", class_="content-grid")
+    rows = [[td.text for td in tr.all("td")] for tr in grid.all("tr") if tr.all("td")]
+    assert [row[0].split(" (")[0] for row in rows] == ["Alice Martin", "david.lee@example.test", "nobody@example.test",
+                                                       "shared@example.test"]
+    assert {row[2] for row in rows} == {"no source"}
+    # The page's own form: “Refresh” only, with its two tokens, and nothing to type.
+    assert "/stalwart/link" not in shown.html and shown.root.first("textarea") is None
+    posts = [form for form in shown.root.all("form", method="post") if form.attrs["action"].startswith(BOOKS)]
+    assert {form.attrs["action"] for form in posts} == {f"{BOOKS}/refresh"}
+    assert all({n.attrs["type"] for n in form.all("input")} == {"hidden"} for form in posts)
+    assert shown.related == [("servers", "Stalwart Servers")]
+    (refused,) = [g for legend, g in shown.groups.items() if legend.startswith("Address Books Cisco PDM Does Not Read")]
+    assert "writer@example.test" in refused.text and "Écrit" in refused.text and "more rights than reading" in refused.text
+    assert "Cisco PDM may also write there" in refused.text and "mayWrite" not in refused.text  # the rights in words
+    assert "z: " in values["Owners Not Read"] and "broken@example.test" not in grid.text
+    assert " style=" not in shown.html
+    # How an owner shares a book is in the page's help.
+    topic = page(client, "/ui/help/stalwart-books").root.text
+    assert "Account > Address Books > the address book > Sharing" in topic and "Read only" in topic
+    assert "allowDirectoryQueries" in topic
 
 
 def test_the_books_page_says_which_sources_read_each_book(lab):
@@ -404,37 +420,38 @@ def test_the_books_page_says_which_sources_read_each_book(lab):
     read_books(state)
     key = state.store.add_shared("Perso")
     sid = state.store.add_source(key, "stalwart", "Contacts d'Alice", settings=book_settings("lab", "b", "c1"))
-    text = page(client, "/ui/stalwart")[1]
-    assert f'<a href="{BASE}/src/{sid}">Contacts d\'Alice</a> in' in text and f"Perso ({key})" in text
-    assert "(0 entries)" in text
+    shown = page(client, "/ui/stalwart")
+    (link,) = [a for a in shown.root.all("a", href=f"{BASE}/src/{sid}")]
+    assert "Contacts d'Alice" in link.text
+    assert f"Perso ({key})" in link.parent.text and "0 entries" in link.parent.text
 
 
 def test_the_books_page_needs_no_axl(lab):
     client, state, _, _ = lab
     state.axl = None  # no AXL access at all: the page is the same
-    status, text = page(client, "/ui/stalwart")
-    assert status == 200 and "4 address books shared with Cisco PDM read-only" in text
-    assert "Alice Martin" in text and "CUCM" not in text.split("<legend>")[1]
+    shown = page(client, "/ui/stalwart")
+    assert shown.status_code == 200 and len(shown.groups["Stalwart “lab”"].first("table", class_="content-grid").all("tr")) == 5
+    assert "Alice Martin" in shown.root.text and shown.status == [("info", texts.READY)]
 
 
 def test_the_books_page_when_stalwart_refuses_cisco_pdm_or_fails(lab):
     client, state, _, fake = lab
     read_books(state)
     server(state).error, server(state).paused = "HTTP 401", True
-    text = page(client, "/ui/stalwart")[1]
-    assert "refuses Cisco PDM's connection" in text and "on the server's page (System > Stalwart Servers)" in text
-    assert f'<a href="{BASE}/stalwart/servers/lab">Stalwart Server “lab”</a>' in text  # where to fix it
-    assert "cisco-pdm stalwart reset" not in text
+    shown = page(client, "/ui/stalwart")
+    assert shown.values["Connection"] == views.STALWART_PAUSED.format(name="lab", user=USER)
+    assert shown.link(URL) == f"{BASE}/stalwart/servers/lab"  # where to fix it
+    assert "cisco-pdm stalwart reset" not in shown.html
     server(state).paused = False
-    text = page(client, "/ui/stalwart")[1]
-    assert "Last Error:" in text and "HTTP 401" in text and "the one from the previous read" in text
+    shown = page(client, "/ui/stalwart")
+    assert "HTTP 401" in shown.values["Last Error"] and "Alice Martin" in shown.root.text  # the previous read's list
 
 
 def test_the_books_page_when_stalwart_was_never_read(lab):
     client, state, _, fake = lab
     fake.status_next = [(503, {"type": "about:blank"}, {})]
-    text = page(client, "/ui/stalwart")[1]
-    assert "Cisco PDM has not been able to read this server yet." in text and "the server is busy" in text
+    shown = page(client, "/ui/stalwart")
+    assert "not yet" in shown.values["Read from Stalwart"] and "the server is busy" in shown.values["Last Error"]
     assert state.axl.reads == 0  # never anything of CUCM
 
 
@@ -443,13 +460,13 @@ def test_refresh_reads_the_books_again(lab):
     token = new_form(admin)
     done = post(client, admin, "/ui/stalwart/refresh", token)
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/stalwart"
-    assert "Stalwart “lab” read again: 4 address books shared" in page(client, "/ui/stalwart")[1]
+    assert "Stalwart “lab” read again: 4 address books shared" in said(client, "/ui/stalwart")
     again = post(client, admin, "/ui/stalwart/refresh", token)  # the same form twice: once
-    assert again.status_code == 303 and "read again:" not in page(client, "/ui/stalwart")[1]
+    assert again.status_code == 303 and "read again:" not in said(client, "/ui/stalwart")
     server(state).tried_at = -float("inf")
     fake.status_next = [(503, {"type": "about:blank"}, {})]
     post(client, admin, "/ui/stalwart/refresh")
-    text = page(client, "/ui/stalwart")[1]
+    text = page(client, "/ui/stalwart").root.text
     assert "The reading of Stalwart “lab” failed" in text and "busy" in text
     assert "Alice Martin" in text  # the last good list stays
     assert client.post("/ui/stalwart/refresh", data={"csrf": "nope"}, headers=ORIGIN).status_code == 403
@@ -482,8 +499,9 @@ def test_the_whole_flow_never_logs_a_contact(lab, caplog):
         post(client, admin, "/ui/stalwart/refresh")
         del fake.accounts["t"]["books"]["c2"]  # the owner stopped sharing it
         asyncio.run(state.stalwart.refresh("lab"))
-        post(client, admin, f"/ui/src/{sid}/delete", confirm="1")
-        post(client, admin, f"/ui/s/{key}/delete", confirm="1")
+        for path in (f"/ui/src/{sid}/delete", f"/ui/s/{key}/delete"):
+            assert page(client, path).press(client, "Delete", headers=ORIGIN).status_code == 303
+    assert state.store.sources() == [] and state.store.shared_directories() == []
     assert caplog.records and not any(secret in caplog.text for secret in SECRETS)
 
 
@@ -503,7 +521,7 @@ def test_read_stalwart_again_during_a_pause_wakes_the_job_for_after_a_reset(lab)
     sid = state.store.add_source("+33140000101", "stalwart", "Carnet", settings=book_settings("lab", "b", "c1"))
     server(state).paused = True
     post(client, admin, f"/ui/src/{sid}/refresh")
-    assert server(state).wake.is_set() and "If the pause was just lifted" in page(client, f"/ui/src/{sid}")[1]
+    assert server(state).wake.is_set() and "If the pause was just lifted" in said(client, f"/ui/src/{sid}")
 
 
 def test_refresh_after_a_pause_wakes_the_job(lab):

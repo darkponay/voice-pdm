@@ -2,19 +2,30 @@
 (the line services write too: tests/test_lineapply.py, tests/test_linejob.py)."""
 
 import asyncio
-import html
 import re
 
 import httpx
 import pytest
+from ciscoapps_client import forms, pages, texts
+from ciscoapps_client.reading import read
 
 from ciscopdm.cucm import soap
 from ciscopdm.cucm.axl import AxlClient
-from ciscopdm.cucm.services import ascii_service_name, service_name_problem, service_url
-from ciscopdm.web import views as views_module
-from tests.conftest import K1, K2
-from tests.test_services import SERVICES, SUBSCRIPTIONS, U1, URL, FakeAxl, service_row, shared_with_services, sub_row
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from ciscopdm.cucm.services import ascii_service_name, build_services, service_name_problem, service_url
+from ciscopdm.web import views
+from tests.conftest import K1, K2, K3
+from tests.test_services import SERVICES, SUBSCRIPTIONS, U1, U3, URL, FakeAxl, service_row, shared_with_services, sub_row
+from tests.test_web import (  # noqa: F401 - web: a pytest fixture
+    BASE,
+    ORIGIN,
+    after,
+    confirm,
+    csrf_of,
+    login,
+    new_form,
+    page,
+    web,
+)
 
 NEW_UUID = "{8A1F0000-1111-2222-3333-444455556666}"
 
@@ -123,8 +134,18 @@ def post(client, admin, path, **data):
     return client.post(path, data={"csrf": csrf_of(admin), "form": new_form(admin), **data}, headers=ORIGIN)
 
 
-def page(client, key):
-    return html.unescape(client.get(f"/ui/s/{key}").text)
+def directory(client, key):
+    return page(client, f"/ui/s/{key}")
+
+
+def said(client, key):
+    """The Status box of the directory's page, its lines one after the other."""
+    return " ".join(text for _kind, text in directory(client, key).status)
+
+
+def actions(shown):
+    """What the forms of a page do, by the end of their address: "publish", "update"…"""
+    return {form.attrs["action"].rsplit("/", 1)[1] for form in shown.root.all("form", method="post")}
 
 
 def test_publish_asks_then_creates_the_service(web):  # noqa: F811
@@ -132,24 +153,29 @@ def test_publish_asks_then_creates_the_service(web):  # noqa: F811
     shared_with_services(state, [], [])
     state.axl = WritingAxl()
     login(client)
-    shown = page(client, K1)
-    assert f'action="{BASE}/s/{K1}/cucm/publish"' in shown and 'name="name" type="text" value="Fournisseurs"' in shown
-    asked = html.unescape(post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs Élec", everywhere="1").text)
-    assert "Cisco PDM is going to create this phone service in CUCM" in asked and "this choice cannot change later" in asked
-    assert "ASCII Service Name:</th><td>Fournisseurs Elec" in asked and "Yes: on all phones" in asked
-    assert f"Service URL:</th><td>{service_url(URL, K1)}" in asked
+    shown = directory(client, K1)
+    assert "publish" in actions(shown) and shown.values["Service Name"] == "Fournisseurs"  # the directory's name
+    assert "It can be chosen only when publishing" in shown.groups["Publish to CUCM"].text
+    asked = shown.press(client, "Publish to CUCM", headers=ORIGIN, name="Fournisseurs Élec", everywhere="1")
+    question = asked.root.text
+    assert "You are about to create this phone service in CUCM." in question and "this choice cannot change later" in question
+    assert asked.values["ASCII Service Name"] == "Fournisseurs Elec"
+    assert asked.values["Enterprise Subscription"] == "Yes: on all phones"
+    assert asked.values["Service URL"] == service_url(URL, K1) and asked.toolbar == ["Publish to CUCM", "Cancel"]
     assert state.axl.writes == []  # not yet
-    done = post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs Élec", everywhere="1", confirm="1")
+    done = confirm(client, asked, "Publish to CUCM")
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/s/{K1}"
     assert state.axl.writes == [("add", "Fournisseurs Élec", "Fournisseurs Elec", f"Cisco PDM: additional directory {K1}",
                                  service_url(URL, K1), True)]
-    after = page(client, K1)
-    assert "Service “Fournisseurs Élec” created in CUCM" in after and "all (Enterprise Subscription)" in after
-    assert "/cucm/publish" not in after  # published: no second one
+    shown = after(client, done)
+    assert shown.status == [("info", texts.ADDED), ("info", "Service “Fournisseurs Élec” created in CUCM. The phones will show "
+                                                            "it after Apply Config or a restart.")]
+    assert shown.values["Phones"] == "all (Enterprise Subscription)"
+    assert "publish" not in actions(shown)  # published: no second one
     # Published meanwhile (another admin, or by hand in CUCM): nothing is written.
     again = post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Autre", confirm="1")
     assert again.status_code == 303 and len(state.axl.writes) == 1
-    assert "already published in CUCM (service “Fournisseurs Élec”)" in page(client, K1)
+    assert "already published in CUCM (service “Fournisseurs Élec”)" in said(client, K1)
 
 
 def test_a_bad_service_name_is_refused_before_anything(web):  # noqa: F811
@@ -157,9 +183,15 @@ def test_a_bad_service_name_is_refused_before_anything(web):  # noqa: F811
     shared_with_services(state, [], [])
     state.axl = WritingAxl()
     login(client)
-    for name, error in (("", "Give the CUCM service a name"), ("x" * 33, "32 characters at most"), ('A "B"', "straight double quote")):
-        post(client, admin, f"/ui/s/{K1}/cucm/publish", name=name, confirm="1")
-        assert error in page(client, K1)
+    for name, error in (("", texts.required("Service Name")), ("x" * 33, texts.too_long("Service Name", 32)),
+                        ('A "B"', "straight double quote")):
+        response = post(client, admin, f"/ui/s/{K1}/cucm/publish", name=name, confirm="1", everywhere="1")
+        shown = read(response)
+        assert response.status_code == 400 and error in shown.problems["name"] and shown.focus == "name"
+        assert shown.status == [("error", forms.refused({"name": shown.problems["name"]}, [views.SERVICE_NAME], new=True))]
+        # What was typed is shown again, in this form only.
+        assert shown.values["Service Name"] == name and shown.values["Display Name on Phone"] == "Fournisseurs"
+        assert shown.values["On All Phones (Enterprise Subscription)"] == "Yes"
     assert state.axl.writes == []
 
 
@@ -174,7 +206,7 @@ def test_cucm_refusing_a_write_is_said_and_nothing_else_happens(web):  # noqa: F
     ):
         state.axl = WritingAxl(error=error)
         post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
-        assert text in page(client, K1)
+        assert text in said(client, K1)
 
 
 def test_nothing_is_written_when_cucm_cannot_be_read_first(web):  # noqa: F811
@@ -188,7 +220,7 @@ def test_nothing_is_written_when_cucm_cannot_be_read_first(web):  # noqa: F811
     state.axl = Unreadable()
     login(client)
     post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
-    assert "Cisco PDM cannot read CUCM (HTTP 500 from CUCM): nothing was written" in page(client, K1)
+    assert "Cisco PDM cannot read CUCM (HTTP 500 from CUCM): nothing was written" in said(client, K1)
     assert state.axl.writes == []
 
 
@@ -200,29 +232,30 @@ def test_update_shows_each_change_then_writes_only_those(web):  # noqa: F811
     shared_with_services(state, rows, subs)
     state.axl = WritingAxl(rows, subs)
     login(client)
-    shown = page(client, K1)
-    assert f'action="{BASE}/s/{K1}/cucm/update"' in shown and f'name="uuid" value="{U1}"' in shown
-    assert f'formaction="{BASE}/s/{K1}/cucm/remove"' in shown
-    seen = {"was_name": "Fournisseurs", "was_enabled": "1"}  # what the form was built from
-    assert 'name="was_name" value="Fournisseurs"' in shown and 'name="was_enabled" value="1"' in shown
-    asked = html.unescape(post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs Paris",
-                               enabled="1", **seen).text)
-    assert "Service Name:</th><td>Fournisseurs → Fournisseurs Paris" in asked
-    assert f"Service URL:</th><td>{old_url} → {service_url(URL, K1)}" in asked
-    assert "Service Type:</th><td>other → Directories" in asked and "Enable:" not in asked  # unchanged
-    assert "“Update Subscriptions”" in asked  # 1 subscription keeps the old name and URL
-    assert 'name="was_name" value="Fournisseurs"' in asked  # carried to the write
-    post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs Paris", enabled="1", confirm="1",
-         **seen)
+    shown = directory(client, K1)
+    method, address, fields = shown.form("service-0-form")
+    fields = dict(fields)
+    assert (method, address) == ("post", f"{BASE}/s/{K1}/cucm/update") and "remove" in actions(shown)
+    # What the form was built from.
+    assert (fields["uuid"], fields["was_name"], fields["was_enabled"]) == (U1, "Fournisseurs", "1")
+    asked = shown.press(client, "Update in CUCM", headers=ORIGIN, name="Fournisseurs Paris")
+    assert asked.values["Service Name"] == "Fournisseurs → Fournisseurs Paris"
+    assert asked.values["Service URL"] == f"{old_url} → {service_url(URL, K1)}"
+    assert asked.values["Service Type"] == "other → Directories" and "Enable" not in asked.values  # unchanged
+    _question, warning = [text for kind, text in asked.status if kind == "warning"]
+    assert "“Update Subscriptions”" in warning  # 1 subscription keeps the old name and URL
+    assert dict(asked.form("pageform")[2])["was_name"] == "Fournisseurs"  # carried to the write
+    assert state.axl.writes == []  # not yet
+    done = confirm(client, asked, "Update in CUCM")
     (write,) = state.axl.writes
     assert write == ("update", U1, {"newServiceName": "Fournisseurs Paris", "asciiServiceName": "Fournisseurs Paris",
                                     "serviceUrl": service_url(URL, K1), "serviceType": "Directories"})
-    after = page(client, K1)
-    assert "Service “Fournisseurs Paris” updated in CUCM. Click “Update Subscriptions”" in after
+    assert after(client, done).status == [("info", texts.UPDATED), ("info", (
+        "Click “Update Subscriptions” on the page of the service “Fournisseurs Paris” in CUCM, for its subscriptions."))]
     # Nothing left to change: said, not written.
     post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs Paris", enabled="1",
          was_name="Fournisseurs Paris", was_enabled="1")
-    assert "Nothing changed in CUCM." in page(client, K1) and len(state.axl.writes) == 1
+    assert said(client, K1) == texts.NO_CHANGE and len(state.axl.writes) == 1
 
 
 def test_update_can_disable_and_refuses_a_service_of_another_directory(web):  # noqa: F811
@@ -233,10 +266,10 @@ def test_update_can_disable_and_refuses_a_service_of_another_directory(web):  # 
     post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs", confirm="1",  # “Enabled” unticked
          was_name="Fournisseurs", was_enabled="1")
     assert state.axl.writes == [("update", U1, {"enabled": "false"})]
-    assert "(disabled: on no phone)" in page(client, K1)
+    assert directory(client, K1).values["Service"].startswith("Fournisseurs (disabled: on no phone)")
     post(client, admin, f"/ui/s/{K2}/cucm/update", uuid=U1, name="Fournisseurs", enabled="1", confirm="1",
          was_name="Fournisseurs", was_enabled="")
-    assert "no longer opens this directory (or no longer exists): nothing was written" in page(client, K2)
+    assert "no longer opens this directory (or no longer exists): nothing was written" in said(client, K2)
     assert len(state.axl.writes) == 1
 
 
@@ -245,15 +278,18 @@ def test_remove_asks_with_the_subscriptions_then_deletes_the_service_only(web): 
     shared_with_services(state)
     state.axl = WritingAxl(SERVICES, SUBSCRIPTIONS)
     login(client)
-    asked = html.unescape(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1).text)
-    assert 'name="count" value="3"' in asked
-    assert ("is going to delete the service “Fournisseurs” from CUCM, with its 3 subscriptions: CUCM restarts those "
-            "phones at once") in asked
-    assert "The directory stays in Cisco PDM" in asked and state.axl.writes == []
-    post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1, confirm="1", count="3")
+    shown = directory(client, K1)
+    # A name that is not finished does not keep one from deleting the service: it is not of that form.
+    asked = shown.press(client, "Delete from CUCM", headers=ORIGIN)
+    assert dict(asked.form("pageform")[2])["count"] == "3" and asked.toolbar == ["Delete from CUCM", "Cancel"]
+    assert texts.delete_one("IP Phone Service") in asked.root.text
+    assert (asked.values["Service Name"], asked.values["Subscriptions"]) == ("Fournisseurs", "3")
+    _question, warning = [text for kind, text in asked.status if kind == "warning"]
+    assert warning.startswith("Its 3 subscriptions are deleted too: CUCM restarts those phones at once")
+    assert "The directory stays in Cisco PDM" in warning and state.axl.writes == []
+    shown = after(client, confirm(client, asked, "Delete from CUCM"))
     assert state.axl.writes == [("remove", U1)]
-    after = page(client, K1)
-    assert "Service “Fournisseurs” deleted from CUCM" in after and f'action="{BASE}/s/{K1}/cucm/publish"' in after
+    assert shown.status == [("info", texts.DELETED), ("info", views.SUBSCRIBED_RESTART)] and "publish" in actions(shown)
     assert K1 in state.store.labels()  # the directory stays
 
 
@@ -262,23 +298,191 @@ def test_deleting_the_directory_deletes_its_service_first(web):  # noqa: F811
     shared_with_services(state)
     state.axl = WritingAxl(SERVICES, SUBSCRIPTIONS, error=soap.CucmFault("SOAP fault: busy"))
     login(client)
-    kept = post(client, admin, f"/ui/s/{K1}/delete", confirm="1", cucm="1")
+    kept = confirm(client, page(client, f"/ui/s/{K1}/delete"))
     assert kept.headers["location"] == f"{BASE}/s/{K1}" and K1 in state.store.labels()  # CUCM refused: nothing deleted
-    assert "The directory was not deleted" in page(client, K1)
+    assert "The directory “Fournisseurs” was not deleted." in said(client, K1)
     state.axl.error = None
-    done = post(client, admin, f"/ui/s/{K1}/delete", confirm="1", cucm="1")
+    done = confirm(client, page(client, f"/ui/s/{K1}/delete"))
     assert done.headers["location"] == f"{BASE}/s/" and K1 not in state.store.labels()
     assert state.axl.writes[-1] == ("remove", U1)
-    listed = html.unescape(client.get("/ui/s/").text)
-    assert ("Additional directory “Fournisseurs” and its CUCM service deleted. CUCM restarts the phones that were "
-            "subscribed to it, which then no longer list it.") in listed
+    assert after(client, done).status == [("info", texts.DELETED), ("info", views.SUBSCRIBED_RESTART)]
+
+
+def test_a_service_published_since_the_question_is_not_deleted_with_the_directory(web):  # noqa: F811
+    client, state, _, _admin = web
+    shared_with_services(state, [], [])
+    state.axl = WritingAxl([], [])
+    login(client)
+    alone = page(client, f"/ui/s/{K1}/delete")
+    assert alone.values["CUCM Services"] == "none"
+    listed = page(client, "/ui/s/")
+    keys = [n.attrs["value"] for n in listed.root.all("input", name="selected")]
+    several = listed.press(client, "Delete Selected", headers=ORIGIN, tick=[k for k in keys if k.startswith(K1)])
+    published = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    state.services = build_services(published, [])  # another admin, and Cisco PDM read it
+    state.axl.services = list(published)
+    again = alone.press(client, "Delete", headers=ORIGIN)
+    assert again.status_code == 409 and views.CHANGED_SINCE.format(record="Fournisseurs") in again.root.text
+    assert "“Fournisseurs” (0 subscriptions)" in again.values["CUCM Services"]  # asked again, with the service
+    assert several.press(client, "Delete", headers=ORIGIN).status_code == 303
+    assert views.CHANGED_SINCE.format(record=K1) in " ".join(text for _, text in page(client, "/ui/s/").status)
+    # Not read by Cisco PDM yet: CUCM is asked right before the deletion.
+    state.axl.services.append(service_row(U3, "Urgences", service_url(URL, K1)))
+    kept = again.press(client, "Delete", headers=ORIGIN)
+    assert kept.status_code == 303 and K1 in state.store.labels() and state.axl.writes == []
+    assert "another service that opens “Fournisseurs”, which the question did not name: “Urgences”" in said(client, K1)
+
+
+def test_a_directory_goes_with_no_subscription_that_the_question_did_not_count(web):  # noqa: F811
+    client, state, *_ = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    many = [sub_row(U1, f"SEP00000000000{i}", url=service_url(URL, K1)) for i in range(5)]
+    shared_with_services(state, rows, many[:1])
+    state.axl = WritingAxl(rows, many[:1])
+    login(client)
+    alone, listed = page(client, f"/ui/s/{K1}/delete"), page(client, "/ui/s/")
+    several = listed.press(client, "Delete Selected", headers=ORIGIN, tick=ticked(listed, K1))
+    # BAT, since the question; not read by Cisco PDM yet: CUCM is asked right before the deletion.
+    state.axl.subscriptions = list(many)
+    kept = after(client, confirm(client, alone))
+    assert kept.status == [("error", "More devices are subscribed to “Fournisseurs” than the question said. Try again."),
+                           ("error", "The directory “Fournisseurs” was not deleted.")]
+    assert state.axl.writes == [] and K1 in state.store.labels()
+    # Read since: both questions are asked again, with the right number.
+    again = page(client, f"/ui/s/{K1}/delete")
+    assert "“Fournisseurs” (5 subscriptions)" in again.values["CUCM Services"]
+    assert confirm(client, several).status_code == 303 and state.axl.writes == []
+    assert views.CHANGED_SINCE.format(record=K1) in " ".join(text for _, text in page(client, "/ui/s/").status)
+    done = after(client, confirm(client, again))
+    assert state.axl.writes == [("remove", U1)] and done.status == [("info", texts.DELETED), ("info", views.SUBSCRIBED_RESTART)]
+
+
+def test_a_directory_goes_with_no_service_renamed_since_the_question(web):  # noqa: F811
+    client, state, *_ = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    shared_with_services(state, rows, [])
+    state.axl = WritingAxl(rows, [])
+    login(client)
+    asked = page(client, f"/ui/s/{K1}/delete")
+    state.axl.services = [service_row(U1, "Urgences", service_url(URL, K1))]  # in CUCM Administration, since
+    kept = after(client, confirm(client, asked))
+    assert "which the question did not name: “Urgences”" in kept.status[0][1] and state.axl.writes == []
+    assert K1 in state.store.labels()
+    confirm(client, page(client, f"/ui/s/{K1}/delete"))  # the new question names it
+    assert state.axl.writes == [("remove", U1)] and K1 not in state.store.labels()
+
+
+def test_a_directory_changed_while_cucm_answers_is_not_deleted(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+    store = state.store
+
+    class Meanwhile(WritingAxl):
+        async def remove_phone_service(self, uuid):
+            if uuid == U1:  # another administrator, while the first directory goes
+                store.add_source(K2, "manual", "Autre", owner="jdoe")
+            await super().remove_phone_service(uuid)
+
+    state.axl = Meanwhile(SERVICES, SUBSCRIPTIONS)
+    login(client)
+    shown = page(client, "/ui/s/")
+    done = after(client, confirm(client, shown.press(client, "Delete Selected", headers=ORIGIN, tick=ticked(shown, K1, K2))))
+    assert state.axl.writes == [("remove", U1)] and K1 not in store.labels() and len(store.sources(K2)) == 1
+    assert ("error", views.CHANGED_SINCE.format(record="Urgences")) in done.status
+    assert ("info", texts.records_deleted(1)) in done.status
+
+
+def test_the_restart_is_said_for_what_was_deleted(web):  # noqa: F811
+    client, state, *_ = web
+    url = service_url(URL, K1)
+    rows = [service_row(U1, "Fournisseurs", url), service_row(U3, "Fournisseurs 2", url)]
+    subscribed = [sub_row(U1, "SEP000000000001", url=url)]
+    shared_with_services(state, rows, subscribed)
+
+    class SecondFails(WritingAxl):
+        async def remove_phone_service(self, uuid):
+            if uuid == U3:
+                raise soap.CucmFault("SOAP fault: busy")
+            await super().remove_phone_service(uuid)
+
+    state.axl = SecondFails(rows, subscribed)
+    login(client)
+    partly = after(client, confirm(client, page(client, f"/ui/s/{K1}/delete")))
+    assert state.axl.writes == [("remove", U1)] and ("info", views.SUBSCRIBED_RESTART) in partly.status
+    # The other one, which nobody is subscribed to, is deleted in CUCM since the question: nothing restarts.
+    asked = page(client, f"/ui/s/{K1}/delete")
+    state.axl.services = []
+    done = after(client, confirm(client, asked))
+    assert done.status == [("info", texts.DELETED)] and K1 not in state.store.labels()
+
+
+def test_a_disabled_service_is_not_said_to_be_on_all_phones(web):  # noqa: F811
+    client, state, *_ = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1), enterprise="t", enabled="f")]
+    shared_with_services(state, rows, [])
+    state.axl = WritingAxl(rows, [])
+    login(client)
+    assert page(client, f"/ui/s/{K1}/delete").values["CUCM Services"] == "“Fournisseurs” (disabled)"
+    asked = directory(client, K1).press(client, "Delete from CUCM", headers=ORIGIN)
+    assert "No phone is subscribed to it." in " ".join(text for _, text in asked.status)
+
+
+def test_the_services_that_the_administrator_keeps_stay(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+    state.axl = WritingAxl(SERVICES, SUBSCRIPTIONS)
+    login(client)
+    box = "Also delete these services from CUCM, with their subscriptions"
+    asked = page(client, f"/ui/s/{K1}/delete")
+    assert asked.values[box] == "Yes"
+    state.store.set_label(K1, "Fournisseurs 2")  # another administrator: the question is asked again
+    again = asked.press(client, "Delete", headers=ORIGIN, cucm="0")
+    assert again.status_code == 409 and again.values[box] == "No"
+    assert again.press(client, "Delete", headers=ORIGIN).status_code == 303
+    done = page(client, "/ui/s/")
+    assert state.axl.writes == [] and K1 not in state.store.labels()
+    warning, deleted = done.status
+    assert deleted == ("info", texts.DELETED) and "Delete “Fournisseurs” in CUCM too" in warning[1]
+
+
+def test_no_restart_is_said_when_no_device_was_subscribed(web):  # noqa: F811
+    client, state, *_ = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    shared_with_services(state, rows, [])
+    state.axl = WritingAxl(rows, [])
+    login(client)
+    done = after(client, confirm(client, page(client, f"/ui/s/{K1}/delete")))
+    assert state.axl.writes == [("remove", U1)] and done.status == [("info", texts.DELETED)]
+
+
+def test_a_directory_deleted_meanwhile_leads_to_the_list(web, monkeypatch):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state, [], [])
+    state.axl = WritingAxl()
+    login(client)
+    asked = page(client, f"/ui/s/{K1}/delete")
+    remove = state.store.remove_shared
+    monkeypatch.setattr(state.store, "remove_shared", lambda key: (remove(key), False)[1])  # another one, a moment before
+    done = confirm(client, asked)
+    assert done.headers["location"] == f"{BASE}/s/"
+    assert after(client, done).status == [("error", texts.gone("Fournisseurs"))]
+
+
+def test_without_axl_the_question_says_that_the_services_stay(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+    login(client)
+    asked = page(client, f"/ui/s/{K1}/delete")
+    assert "The CUCM services stay in CUCM: delete them there too" in " ".join(text for _, text in asked.status)
+    assert "Also delete these services" not in asked.root.text
+    assert "stay in CUCM" not in " ".join(text for _, text in page(client, f"/ui/s/{K3}/delete").status)  # it has none
 
 
 def test_without_phone_url_or_axl_nothing_can_be_published(web):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state, [], [])
     login(client)
-    assert "/cucm/publish" not in page(client, K1)  # no AXL client in this state
+    assert "publish" not in actions(directory(client, K1))  # no AXL client in this state
     state.axl = WritingAxl()
     post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
     assert len(state.axl.writes) == 1
@@ -286,13 +490,13 @@ def test_without_phone_url_or_axl_nothing_can_be_published(web):  # noqa: F811
 
     state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, phone_base_url=""))
     post(client, admin, f"/ui/s/{K2}/cucm/publish", name="Urgences", confirm="1")
-    assert "web.phone_base_url is not set" in page(client, K2) and len(state.axl.writes) == 1
+    assert "web.phone_base_url is not set" in said(client, K2) and len(state.axl.writes) == 1
 
 
 def test_a_slow_write_answers_before_the_proxy_gives_up_and_finishes(web, monkeypatch):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state, [], [])
-    monkeypatch.setattr(views_module, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     class Slow(WritingAxl):
         async def add_phone_service(self, **kw):
@@ -302,7 +506,7 @@ def test_a_slow_write_answers_before_the_proxy_gives_up_and_finishes(web, monkey
     state.axl = Slow()
     login(client)
     done = post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
-    assert done.status_code == 303 and "the operation goes on" in page(client, K1)
+    assert done.status_code == 303 and "the operation goes on" in said(client, K1)
 
 
 def test_nothing_unseen_is_written_when_cucm_changed_since_the_page(web):  # noqa: F811
@@ -316,15 +520,39 @@ def test_nothing_unseen_is_written_when_cucm_changed_since_the_page(web):  # noq
     seen = {"was_name": "Fournisseurs", "was_enabled": "1"}
     # At the question: CUCM is read first, and the page's view of it is out of date.
     post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs 2", enabled="1", **seen)
-    assert "This service changed in CUCM since the page was shown" in page(client, K1)
+    assert "This service changed in CUCM since the page was shown" in said(client, K1)
     # A confirmation sent anyway (from an older question): the same check before writing.
     post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs 2", enabled="1", confirm="1", **seen)
-    assert "This service changed in CUCM" in page(client, K1) and state.axl.writes == []
+    assert "This service changed in CUCM" in said(client, K1) and state.axl.writes == []
     # The page now shows CUCM as it is: renaming from it writes the name only.
-    assert 'name="was_enabled" value=""' in page(client, K1)
+    assert dict(directory(client, K1).form("service-0-form")[2])["was_enabled"] == ""
     post(client, admin, f"/ui/s/{K1}/cucm/update", uuid=U1, name="Fournisseurs 2", confirm="1",
          was_name="Fournisseurs", was_enabled="")
     assert state.axl.writes == [("update", U1, {"newServiceName": "Fournisseurs 2", "asciiServiceName": "Fournisseurs 2"})]
+
+
+def test_a_refused_name_does_not_hide_that_the_service_changed(web):  # noqa: F811
+    """The page shown again with the name to correct is still about the service as it was first shown."""
+    client, state, *_ = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    shared_with_services(state, rows, [])
+    state.axl = WritingAxl([dict(rows[0], enabled="f")], [])
+    login(client)
+    shown = directory(client, K1)
+    state.services = build_services(state.axl.services, [])  # disabled in CUCM since, and Cisco PDM read it
+    refused = shown.press(client, "Update in CUCM", headers=ORIGIN, name='Un "autre"', enabled="1")
+    assert refused.status_code == 400 and dict(refused.form("service-0-form")[2])["was_enabled"] == "1"
+    refused.press(client, "Update in CUCM", headers=ORIGIN, name="Un autre", enabled="1")
+    assert views.CUCM_CHANGED in said(client, K1) and state.axl.writes == []
+
+
+def test_the_question_says_who_loses_a_service_of_all_phones(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+    state.axl = WritingAxl(SERVICES, SUBSCRIPTIONS)
+    login(client)
+    asked = directory(client, K2).press(client, "Delete from CUCM", headers=ORIGIN)
+    assert ("warning", views.ON_ALL_PHONES) in asked.status and "No phone is subscribed" not in asked.root.text
 
 
 def test_remove_deletes_no_subscription_it_did_not_count(web):  # noqa: F811
@@ -333,12 +561,29 @@ def test_remove_deletes_no_subscription_it_did_not_count(web):  # noqa: F811
     shared_with_services(state, rows, [])
     state.axl = WritingAxl(rows, [])
     login(client)
-    asked = html.unescape(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1).text)
-    assert "from CUCM; no phone is subscribed to it" in asked
+    seen = {"was_name": "Fournisseurs", "was_enabled": "1"}
+    asked = read(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1))
+    assert "No phone is subscribed to it." in " ".join(text for _, text in asked.status)
     state.axl.subscriptions = [sub_row(U1, f"SEP00000000000{i}", url=service_url(URL, K1)) for i in range(5)]  # BAT
-    post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1, confirm="1", count="0")
-    assert "This service now has 5 subscriptions, not 0: nothing was deleted" in page(client, K1)
+    post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1, confirm="1", count="0", **seen)
+    assert "This service now has 5 subscriptions, not 0: nothing was deleted" in said(client, K1)
+    post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1, confirm="1", count="9" * 30, **seen)  # not a number of this page
+    assert "This service now has 5 subscriptions, not 0: nothing was deleted" in said(client, K1)
     assert state.axl.writes == []
+
+
+def test_a_service_renamed_since_the_question_is_not_deleted(web):  # noqa: F811
+    client, state, _, _admin = web
+    rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
+    shared_with_services(state, rows, [])
+    state.axl = WritingAxl(rows, [])
+    login(client)
+    asked = directory(client, K1).press(client, "Delete from CUCM", headers=ORIGIN)
+    state.axl.services = [service_row(U1, "Urgences", service_url(URL, K1))]  # in CUCM Administration, since
+    confirm(client, asked, "Delete from CUCM")
+    assert views.CUCM_CHANGED in said(client, K1) and state.axl.writes == []
+    confirm(client, directory(client, K1).press(client, "Delete from CUCM", headers=ORIGIN), "Delete from CUCM")
+    assert [w[0] for w in state.axl.writes] == ["remove"]
 
 
 def test_the_question_counts_the_subscriptions_cucm_has_now(web):  # noqa: F811
@@ -347,8 +592,8 @@ def test_the_question_counts_the_subscriptions_cucm_has_now(web):  # noqa: F811
     shared_with_services(state, rows, [])  # Cisco PDM's last read: none
     state.axl = WritingAxl(rows, [sub_row(U1, "SEP000000000001", url=service_url(URL, K1))])
     login(client)
-    asked = html.unescape(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1).text)
-    assert "with its 1 subscription" in asked and 'name="count" value="1"' in asked
+    asked = read(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1))
+    assert asked.values["Subscriptions"] == "1" and dict(asked.form("pageform")[2])["count"] == "1"
 
 
 def test_no_service_is_published_for_a_directory_deleted_meanwhile(web, monkeypatch):  # noqa: F811
@@ -362,7 +607,7 @@ def test_no_service_is_published_for_a_directory_deleted_meanwhile(web, monkeypa
 
     monkeypatch.setattr(admin, "_directory_exists", deleted)
     post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
-    assert "was deleted meanwhile: nothing was written to CUCM" in page(client, K1)
+    assert "was deleted meanwhile: nothing was written to CUCM" in said(client, K1)
     assert state.axl.writes == []
 
 
@@ -373,9 +618,9 @@ def test_a_directory_whose_old_service_moved_can_still_be_published(web):  # noq
     shared_with_services(state, rows, subs)
     state.axl = WritingAxl(rows, subs)
     login(client)
-    shown = page(client, K1)
-    assert "Its URL no longer opens this directory" in shown and f'action="{BASE}/s/{K1}/cucm/publish"' in shown
-    assert f'action="{BASE}/s/{K1}/cucm/update"' not in shown  # that service belongs to K2 now
+    shown = directory(client, K1)
+    assert "Its URL no longer opens this directory" in shown.groups["Phone Service “Fournisseurs”"].text
+    assert "publish" in actions(shown) and not {"update", "remove"} & actions(shown)  # that service belongs to K2 now
 
 
 def test_a_partial_removal_says_what_already_went(web):  # noqa: F811
@@ -392,16 +637,16 @@ def test_a_partial_removal_says_what_already_went(web):  # noqa: F811
 
     state.axl = SecondFails(rows, [])
     login(client)
-    post(client, admin, f"/ui/s/{K1}/delete", confirm="1", cucm="1")
-    shown = page(client, K1)
-    assert "Already deleted from CUCM: “Fournisseurs”." in shown and "The directory was not deleted" in shown
+    done = confirm(client, page(client, f"/ui/s/{K1}/delete"))
+    shown = " ".join(text for _, text in after(client, done).status)
+    assert "Already deleted from CUCM: “Fournisseurs”." in shown and "The directory “Fournisseurs” was not deleted." in shown
     assert K1 in state.store.labels()
 
 
 def test_a_slow_deletion_says_it_goes_on(web, monkeypatch):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state)
-    monkeypatch.setattr(views_module, "REFRESH_WAIT_SECONDS", 0.05)
+    monkeypatch.setattr(pages, "WAIT_SECONDS", 0.05)
 
     class Slow(WritingAxl):
         async def remove_phone_service(self, uuid):
@@ -410,6 +655,55 @@ def test_a_slow_deletion_says_it_goes_on(web, monkeypatch):  # noqa: F811
 
     state.axl = Slow(SERVICES, SUBSCRIPTIONS)
     login(client)
-    done = post(client, admin, f"/ui/s/{K1}/delete", confirm="1", cucm="1")
+    done = confirm(client, page(client, f"/ui/s/{K1}/delete"))
     assert done.headers["location"] == f"{BASE}/s/"
-    assert "the deletion goes on (its CUCM service, then the directory)" in html.unescape(client.get("/ui/s/").text)
+    (line,) = after(client, done).status
+    assert line[0] == "warning" and "the deletion goes on (the CUCM services, then the directory)" in line[1]
+
+
+def ticked(shown, *keys):
+    """The check boxes of these additional directories, on their list."""
+    from ciscoapps_client.lists import split_key
+
+    boxes = {split_key(n.attrs["value"])[0]: n.attrs["value"] for n in shown.root.all("input", name="selected")}
+    return [boxes[key] for key in keys]
+
+
+def test_delete_selected_deletes_the_services_then_the_directories(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+    state.axl = WritingAxl(SERVICES, SUBSCRIPTIONS)
+    login(client)
+    shown = page(client, "/ui/s/")
+    asked = shown.press(client, "Delete Selected", headers=ORIGIN, tick=ticked(shown, K3, K1, K2))
+    rows = [[td.text for td in tr.all("td")] for tr in asked.groups["Additional Directories to Delete"].all("tr")]
+    assert [(r[0], r[2]) for r in rows if len(r) == 5] == [
+        ("Clients", "none"), ("Fournisseurs", "“Fournisseurs” (3 subscriptions)"), ("Urgences", "“Urgences” (all phones)")]
+    assert asked.values["Also delete these services from CUCM, with their subscriptions"] == "Yes"
+    assert state.axl.writes == [] and len(state.store.labels()) == 3  # not yet
+    listed = after(client, confirm(client, asked))
+    assert {w[:2] for w in state.axl.writes} == {("remove", U1), ("remove", U3)} and state.store.labels() == {}
+    assert listed.status == [("info", texts.records_deleted(3)), ("info", views.SUBSCRIBED_RESTART)]
+
+
+def test_delete_selected_stops_at_the_first_refusal_of_cucm(web):  # noqa: F811
+    client, state, *_ = web
+    shared_with_services(state)
+
+    class SecondFails(WritingAxl):
+        async def remove_phone_service(self, uuid):
+            if uuid == U1:  # “Fournisseurs”, after “Clients”, before “Urgences”
+                raise soap.CucmFault("SOAP fault: busy")
+            await super().remove_phone_service(uuid)
+
+    state.axl = SecondFails(SERVICES, SUBSCRIPTIONS)
+    login(client)
+    shown = page(client, "/ui/s/")
+    asked = shown.press(client, "Delete Selected", headers=ORIGIN, tick=ticked(shown, K3, K1, K2))
+    listed = after(client, confirm(client, asked))
+    assert set(state.store.labels()) == {K1, K2} and state.axl.writes == []  # the first went, the third was not touched
+    assert listed.status == [
+        ("error", "CUCM refused: SOAP fault: busy. Its service was not deleted."),
+        ("error", "The directory “Fournisseurs” was not deleted."),
+        ("error", "Nothing was done for the next ones: “Urgences”."),
+        ("info", texts.records_deleted(1))]

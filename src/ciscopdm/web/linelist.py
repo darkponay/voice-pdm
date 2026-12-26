@@ -10,24 +10,24 @@ an Extension Mobility login, or a device profile's line (Inventory.other_lines).
 When the profiles' lines could not be read, nothing is called an orphan.
 
 Pure: computed from the inventory and the store's rows, so it is tested
-without CUCM. The search works as CUCM's Find: one field, one operator, one
-text, without case; a number matches in its international or national digits.
+without CUCM. The search, the sort and the pages are the kit's (ciscoapps_client.lists); here is what
+each search field looks in: a number matches in its international or national digits.
 """
 
 from __future__ import annotations
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, replace
+
+from ciscoapps_client.lists import Condition, Listing
 
 from ciscopdm.cucm.inventory import Device, Inventory
 from ciscopdm.numbers import national_digits
 from ciscopdm.store import DirectoryRow
 
-PAGE_ROWS = 50  # rows per page, as CUCM's default (each list's "Rows per Page": web/findlist.py)
-
-# The search row's choices.
+# What can be searched.
 SEARCH_FIELDS = {
     "number": "Number",
     "dn": "DN",
@@ -36,16 +36,6 @@ SEARCH_FIELDS = {
     "user": "User",
     "phone": "Phone",
 }
-SEARCH_OPS = {  # CUCM's own
-    "begins": "begins with",
-    "contains": "contains",
-    "ends": "ends with",
-    "exact": "is exactly",
-    "empty": "is empty",
-    "notempty": "is not empty",
-}
-SEARCH_MAX = 64
-
 
 @dataclass(frozen=True)
 class LineRow:
@@ -112,55 +102,28 @@ def line_rows(inventory: Inventory | None, directories: Iterable[DirectoryRow], 
     return rows
 
 
-def matches(values: Iterable[str], op: str, query: str) -> bool:
-    """CUCM's Find operators, without case. Several values (e.g. a number's spellings,
-    a row's phones): one matching is enough."""
-    values = [v.casefold() for v in values]
-    if op == "empty":
-        return not any(values)
-    if op == "notempty":
-        return any(values)
-    query = query.casefold()
-    if not query:
-        return True
-    test = {
-        "begins": str.startswith,
-        "contains": str.__contains__,
-        "ends": str.endswith,
-        "exact": str.__eq__,
-    }[op]
-    return any(test(v, query) for v in values)
+def _digits(condition: Condition) -> Condition:
+    """The digits of a number that is searched, however it is typed ("+33 1 99 00 26 27", "01.99.00…"). A text without a
+    digit finds no number."""
+    return replace(condition, text=re.sub(r"[^0-9]", "", condition.text) or condition.text)
 
 
-def row_matches(row: LineRow, field: str, op: str, query: str, region: str) -> bool:
-    if field == "number":
-        # Digits only, in the international or the national spelling ("0199…").
-        wanted = re.sub(r"[^0-9]", "", query)
-        if op not in ("empty", "notempty") and query and not wanted:
-            return False  # e.g. "abc" in the number field: nothing
-        return matches([row.digits, national_digits(row.number, region) or ""], op, wanted)
-    values = {
-        "dn": [dn for dn, _ in row.lines],
-        "partition": [partition for _, partition in row.lines],
-        "label": [row.label],
-        "user": list(row.users),
-        "phone": [d.name for d in row.phones] + [d.description for d in row.phones] + list(row.elsewhere),
-    }[field]
-    return matches(values, op, query)
-
-
-PAGE_RE = re.compile(r"^[0-9]{1,9}$")  # ASCII digits only: str.isdigit() also takes "²", which int() refuses
-
-
-def page_number(text: str | None) -> int:
-    """The ?p= of a list: a page number, or 1 for anything else (page_of clamps it)."""
-    return int(text) if text and PAGE_RE.match(text) else 1
-
-
-def page_of(rows: list, page: int, size: int | None = None) -> tuple[list, int, int]:
-    """(the rows of that page, the page actually shown, the number of pages), `size` rows a
-    page (PAGE_ROWS by default; web/findlist.py: the list's "Rows per Page")."""
-    size = size or PAGE_ROWS
-    pages = max(1, -(-len(rows) // size))
-    page = min(max(1, page), pages)
-    return rows[(page - 1) * size : page * size], page, pages
+def show(listing: Listing, rows: list[LineRow], region: str, state: Callable[[LineRow], str]) -> list[LineRow]:
+    """The rows of the page that is asked. `state`: a row's “State”, as the list writes it."""
+    typed = listing.conditions
+    listing.conditions = [_digits(c) if c.field == "number" else c for c in typed]
+    try:
+        return listing.show(rows, {
+            "number": lambda r: [r.digits, national_digits(r.number, region) or ""],
+            "dn": lambda r: [dn for dn, _ in r.lines],
+            "partition": lambda r: [partition for _, partition in r.lines],
+            "label": lambda r: r.label,
+            "user": lambda r: r.users,
+            "phone": lambda r: [*(d.name for d in r.phones), *(d.description for d in r.phones), *r.elsewhere],
+            "lines": lambda r: r.lines[0][0] if r.lines else "",
+            "phones": lambda r: r.phones[0].name if r.phones else "",
+            "users": lambda r: r.users[0] if r.users else "",
+            "state": state,
+        }, {"number": lambda r: r.number, "sources": lambda r: r.sources, "contacts": lambda r: r.contacts})
+    finally:
+        listing.conditions = typed  # as typed, on the page

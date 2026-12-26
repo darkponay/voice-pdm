@@ -147,7 +147,7 @@ def test_a_fresh_install_from_the_installers_file_to_an_administrator_on_the_con
         client.cookies.set(COOKIE, fake.log_in("jdupont", "Jeanne Dupont"), domain=HOST, path="/")
         about = client.get("/ui/about")
         assert about.status_code == 200 and "Cisco Phone Directories Manager" in words(about)
-        assert "<b>Jeanne Dupont</b>" in about.text
+        assert "jdupont" in words(about)
         page = client.get("/ui/settings/phones")
         saved = client.post("/ui/settings/phones/save", data={**form_of(page), "phones-language": "fr"}, headers=ORIGIN)
         assert saved.status_code == 303

@@ -1,161 +1,38 @@
-{% extends "base.html" %}
-{#- A source's configuration page, reached from its directory's “Association”, as CUCM's
-    Directory Number Configuration is reached from a phone's lines. -#}
-{% block related %}
-<form method="get" action="{{ base }}/go" class="jumpmenu">
-  <label for="related">Related Links:</label>
-  <select id="related" name="to">
-    <option value="{{ dir_target }}" selected>Back To Directory</option>
-    <option value="{{ list_target }}">Back To Find/List</option>
-    {%- if book %}
-    <option value="stalwart">Stalwart Address Books</option>
-    {%- endif %}
-  </select>
-  <button type="submit">Go</button>
-</form>
-{% endblock %}
-{% block toolbar %}
-<button type="submit" form="pageform" class="tb-item"><span class="ci24 ci-save"></span>Save</button>
-<button type="submit" form="deleteform" class="tb-item"><span class="ci24 ci-delete"></span>Delete</button>
-<a href="{{ base }}{{ path }}/src/new" class="tb-item"><span class="ci24 ci-new"></span>Add New</a>
-{% endblock %}
-{% block content %}
-<form method="post" action="{{ base }}/src/{{ source.id }}/save" enctype="multipart/form-data" id="pageform">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <input type="hidden" name="form" value="{{ form_token }}">
-  <input type="hidden" name="dir" value="{{ number }}">
-  {%- if editable or gen %}
-  {#- The revision the source was read at: a save over another admin's newer one is refused. #}
-  <input type="hidden" name="revision" value="{{ revision }}">
-  {%- endif %}
-</form>
-{%- if gen or book %}
-<form method="post" action="{{ base }}/src/{{ source.id }}/refresh" id="refreshform">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <input type="hidden" name="form" value="{{ form_token }}">
-  <input type="hidden" name="dir" value="{{ number }}">
-</form>
+{% extends "ciscoapps/form.html" %}
+{#- A source's page, and the form of a new one: the kit's groups, with three kinds of rows that it does not have (views.Area,
+    File, Buttons): a text of several lines that says each line to correct, a file, and a value with several buttons. -#}
+{% macro problems(row) -%}
+{% if row.error %}<div class="problems" id="{{ row.field.name }}-problem">{% for line in row.error.split("\n") %}<div>{{ line }}</div>{% endfor %}</div>{% endif %}
+{%- endmacro %}
+{% macro attributes(row) -%}
+form="pageform"{% if row.star %} aria-required="true"{% endif %}{% if row.error %} aria-invalid="true" aria-describedby="{{ row.field.name }}-problem"{% endif %}{% if row.field.name == focus %} autofocus{% endif %}
+{%- endmacro %}
+{% macro own_row(row) %}
+{%- if row.buttons is defined %}
+    <tr><td>{{ row.label }}</td><td>{{ kit.value(row) }}{% for b in row.buttons %} {{ kit_buttons.draw(b, "content-form-button") }}{% endfor %}</td></tr>
+{%- elif row.lines is defined or row.accept is defined %}
+{%- set f = row.field %}
+    <tr>
+      <td><label for="{{ f.name }}">{{ f.label }}</label>{{ kit.star(row) }}</td>
+      <td>{% if row.accept is defined %}<input id="{{ f.name }}" name="{{ f.name }}" type="file" accept="{{ row.accept }}" {{ attributes(row) }}>
+        {%- else %}<textarea id="{{ f.name }}" name="{{ f.name }}" rows="{{ row.lines }}" cols="{{ row.cols }}" spellcheck="false" autocapitalize="none" autocomplete="off" {{ attributes(row) }}>
+{{ row.text }}</textarea>{% endif %}
+        {{- problems(row) }}{% if row.note or f.note %}<div>{{ row.note or f.note }}</div>{% endif %}</td>
+    </tr>
+{%- elif row.field is defined %}{{ kit.field_row(row) }}{% else %}{{ kit.fact_row(row) }}{% endif %}
+{%- endmacro %}
+{% block groups %}
+{%- for group in groups %}
+{%- if group.rows|selectattr("buttons", "defined")|list or group.rows|selectattr("lines", "defined")|list or group.rows|selectattr("accept", "defined")|list %}
+<fieldset>
+  <legend role="heading" aria-level="3">{{ group.legend }}</legend>
+  <table class="content-form" role="presentation">
+    {%- for row in group.rows %}{{ own_row(row) }}{% endfor %}
+  </table>
+</fieldset>
+{%- for row in group.rows if row.buttons is defined %}{{ kit_buttons.own_forms(row.buttons) }}{% endfor %}
+{%- else %}
+{{ kit.draw_group(group) }}
 {%- endif %}
-<form method="post" action="{{ base }}/src/{{ source.id }}/move" id="moveform">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <input type="hidden" name="form" value="{{ form_token }}">
-  <input type="hidden" name="dir" value="{{ number }}">
-</form>
-<form method="post" action="{{ base }}/src/{{ source.id }}/delete" id="deleteform">
-  <input type="hidden" name="csrf" value="{{ session.csrf }}">
-  <input type="hidden" name="form" value="{{ form_token }}">
-  <input type="hidden" name="dir" value="{{ number }}">
-</form>
-
-<fieldset>
-  <legend>Source Information</legend>
-  <table class="facts" role="presentation">
-    <tr><th>Directory:</th><td><a href="{{ base }}{{ path }}">{{ directory_name }}</a></td></tr>
-    <tr><th>Type:</th><td><b>{{ source_kinds.get(source.kind, source.kind) }}</b></td></tr>
-    {%- if book %}
-    {#- A book its owner shares with Cisco PDM in Stalwart, read-only: Cisco PDM reads it, never writes. #}
-    <tr><th>Server:</th><td>{% if book.url %}{{ book.server }} ({{ book.url }}){% else %}{{ book.server }}: no longer exists in Cisco PDM (System > Stalwart Servers){% endif %}</td></tr>
-    <tr><th>Owner:</th><td>{% if book.owner_name %}{{ book.owner_name }} ({{ book.owner }}){% else %}{{ book.owner or "?" }}{% endif %}</td></tr>
-    <tr><th>Address Book:</th><td>{{ book.name if book.name is not none else "?" }}</td></tr>
-    <tr><th>Read from Stalwart:</th><td>{{ book.read_at|when if book.read_at else "not yet" }}</td></tr>
-    {%- if book.paused %}
-    <tr><th></th><td><span class="ci24 ci-warning"></span> {{ book.paused }}</td></tr>
-    {%- endif %}
-    {%- endif %}
-    {% if source.settings.get("file") %}<tr><th>Last Imported File:</th><td>{{ source.settings.get("file") }}</td></tr>{% endif %}
-    <tr><th>Contacts:</th><td>{{ source.contacts }}</td></tr>
-    <tr><th>Modified By:</th><td>{{ source.owner or "" }}</td></tr>
-    <tr><th>Updated:</th><td>{{ (source.synced_at or source.created_at)|when }}
-      {%- if gen %} <button type="submit" form="refreshform" class="cuesbutton">Read CUCM Again</button>{% endif %}
-      {%- if book %} <button type="submit" form="refreshform" class="cuesbutton">Read Stalwart Again</button>{% endif %}</td></tr>
-    {%- if gen %}
-    <tr><th>State:</th><td>{% if source.status == "error" %}<span class="ci24 ci-warning"></span> <b>in error</b> (see the note)
-      {%- elif source.status == "new" %}not computed yet{% else %}up to date: computed from CUCM every {{ gen.every }} minutes{% endif %}</td></tr>
-    {%- elif book %}
-    <tr><th>State:</th><td>{% if source.status == "error" %}<span class="ci24 ci-warning"></span> <b>in error</b> (see the note)
-      {%- elif source.status == "new" %}not read yet{% elif book.every %}up to date: read from Stalwart every {{ book.every }} minutes{% else %}read from Stalwart{% endif %}</td></tr>
-    {%- endif %}
-    {% if source.message %}<tr><th>Note:</th><td>{{ source.message }}</td></tr>{% endif %}
-  </table>
-</fieldset>
-
-<fieldset>
-  <legend>Order in the Directory</legend>
-  <table class="facts" role="presentation">
-    <tr><th>Position:</th><td>Source [{{ position }}] of {{ source_count }}
-      <button type="submit" form="moveform" name="to" value="up" class="cuesbutton"{% if position <= 1 %} disabled{% endif %}>Move Up</button>
-      {#- no space: CUCM's buttons sit 7px apart, from their margins only -#}
-      <button type="submit" form="moveform" name="to" value="down" class="cuesbutton"{% if position >= source_count %} disabled{% endif %}>Move Down</button></td></tr>
-    <tr><th></th><td class="note">When several sources have the same number, the phone keeps only the entries of the first one in the directory's order (“Association”): it is the one that gives the number its name, and the sources placed after it do not show for this number.</td></tr>
-  </table>
-</fieldset>
-
-<fieldset>
-  <legend>Source Configuration</legend>
-  <table class="form" role="presentation">
-    <tr>
-      <td><label for="name">Source Name</label><span class="ci-required" title="required"></span></td>
-      <td><input id="name" name="name" type="text" value="{{ name }}" maxlength="{{ name_max }}" size="50"
-                 required form="pageform"></td>
-    </tr>
-    {% if source.kind == "csv" %}
-    <tr>
-      <td><label for="file">Replace with the File</label></td>
-      <td><input id="file" name="file" type="file" accept=".csv,.txt,text/csv,text/plain" form="pageform"></td>
-    </tr>
-    <tr><td></td><td class="note">“Save” replaces all the contacts of this source with those of the chosen file.
-      Outlook, Google or phone export, or a plain “Name;Number” list; {{ max_mb }} MB at most.
-      {%- if shared %} An additional directory can show on many phones: check the numbers before importing.{% endif %}</td></tr>
-    {% elif editable %}
-    {% with form_id = "pageform" %}{% include "_manual_text.html" %}{% endwith %}
-    {%- if theirs is not none %}
-    <tr><td>Version saved by {{ source.owner or "the other admin" }}</td><td><pre class="theirs">{{ theirs }}</pre></td></tr>
-    {%- endif %}
-    {% elif source.kind == "manual" %}
-    <tr><td></td><td class="note">This source was saved by another version of Cisco PDM: its text cannot be changed here.</td></tr>
-    {% elif gen %}
-    {% with form_id = "pageform" %}{% include "_users_form.html" if gen.kind == "cucm_users" else "_lines_form.html" %}{% endwith %}
-    {% elif book %}
-    <tr><td></td><td class="note">The entries come from the address book, as its owner shares it with Cisco PDM (read-only): they are changed in Stalwart, or in its contacts app. If the sharing stops, Cisco PDM deletes this source's entries at its next read.</td></tr>
-    {% endif %}
-  </table>
-</fieldset>
-{%- if gen and gen.preview %}{% include "_gen_preview.html" %}{% endif %}
-
-<div class="findlist">
-  <div class="tabletitle">
-    <span class="tt-title">Source Contacts</span>
-    <span class="tt-item">({% if total > contacts|length %}{{ 1 }} - {{ contacts|length }} of {{ total }}{% elif total %}{{ 1 }} - {{ total }} of {{ total }}{% else %}0{% endif %})</span>
-  </div>
-  <div class="scroll">
-  <table class="grid">
-    <thead>
-      <tr>{% include "_entry_headers.html" %}<th>Note</th></tr>
-    </thead>
-    <tbody>
-      {% for row in contacts %}
-      <tr class="{{ loop.cycle('row-even', 'row-odd') }}">
-        <td>{{ row.name }}</td>
-        <td>{{ row.telephone }}</td>
-        <td>
-          {%- if row.sources[0][0] != source.id %}name given by the source “{{ row.sources[0][1] }}”, placed before
-          {%- else %}{% set others = row.sources|rejectattr("0", "equalto", source.id)|map(attribute="1")|list %}{% if others %}{% set quoted = namespace(names=[]) %}{% for other in others %}{% set quoted.names = quoted.names + ["“{name}”".format(name=other)] %}{% endfor %}also in {{ quoted.names|join(", ") }}{% endif %}{% endif %}</td>
-      </tr>
-      {% else %}
-      <tr class="noresult"><td colspan="3">No contacts.</td></tr>
-      {% endfor %}
-    </tbody>
-  </table>
-  </div>
-</div>
-
-<fieldset class="buttonbar">
-  {#- No space between the buttons: CUCM's sit 7px apart, from their margins only. -#}
-  <button type="submit" form="pageform" class="formbutton">Save</button>
-  <button type="submit" form="deleteform" class="formbutton">Delete</button>
-  <a href="{{ base }}{{ path }}/src/new" class="cuesbutton">Add New</a>
-  <div class="required-note">
-    <span class="ci24 ci-about"></span><span class="ci-required"></span><span class="req-text">- indicates required item.</span>
-  </div>
-</fieldset>
+{%- endfor %}
 {% endblock %}

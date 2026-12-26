@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import re
 
+from ciscoapps_client.reading import read
+
 from tests.test_web import BASE, ORIGIN, login, web  # noqa: F401 (web: a fixture)
 
 
@@ -34,9 +36,10 @@ def test_there_is_no_language_to_choose(web):  # noqa: F811
     login(client)
     page = client.get("/ui/n/").text
     assert 'name="lang"' not in page and f'action="{BASE}/language"' not in page
-    header = page[page.index('<div class="hdr-user">'):page.index("</header>")]
-    after = header[header.index("Logout"):]
-    assert "hdr-sep" not in after and "<select" not in after and "<form" not in after  # as CUCM's: Logout last
+    header = read(client.get("/ui/n/")).root.first("div", id="topnavbar")
+    assert [select.attrs["name"] for select in header.all("select")] == ["to"]  # Navigation, and no other list
+    user_row = header.text[header.text.index("gbernard"):]
+    assert user_row.index("About") < user_row.index("Logout") and "English" not in header.text  # as CUCM's
     assert client.post("/ui/language", data={"lang": "de"}, headers=ORIGIN).status_code == 404
     client.cookies.set("__Host-cisco-pdm-lang", "de")  # an earlier version's picker: ignored
     assert page_language(client.get("/ui/n/")) == "en"

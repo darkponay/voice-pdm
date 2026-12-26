@@ -46,8 +46,9 @@ from typing import TYPE_CHECKING
 
 from ciscoapps_client import CiscoApps, Settings
 from starlette.applications import Starlette
+from starlette.exceptions import HTTPException
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse, Response
 from starlette.routing import Route
 
 from ciscopdm.config import Config, StalwartConfig
@@ -990,7 +991,22 @@ def create_app(state: State, *, run_jobs: bool = True, admin: AdminViews | None 
                     await task
             await state.aclose()
 
-    app = Starlette(routes=[*views.routes(), *admin_routes, Route("/health", health)], lifespan=lifespan)
+    def of_admin(request: Request) -> bool:
+        return admin is not None and request.url.path.startswith("/ui/")
+
+    async def http_error(request: Request, exc: HTTPException) -> Response:
+        """A wrong address: a page for an administrator; a line of text, as always, for a phone."""
+        if of_admin(request):
+            return await admin.http_error(request, exc)
+        return PlainTextResponse(exc.detail, status_code=exc.status_code, headers=exc.headers)
+
+    async def server_error(request: Request, exc: Exception) -> Response:
+        if of_admin(request):
+            return await admin.server_error(request, exc)
+        return PlainTextResponse("Internal Server Error", status_code=500)
+
+    app = Starlette(routes=[*views.routes(), *admin_routes, Route("/health", health)], lifespan=lifespan,
+                    exception_handlers={HTTPException: http_error, Exception: server_error})
     # No "add/remove the trailing slash" redirects: behind Apache they would point
     # browsers to the backend's own address (http://cisco-pdm/..., Apache's name for it), and phones cannot follow them.
     app.router.redirect_slashes = False

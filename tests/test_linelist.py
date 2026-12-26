@@ -1,13 +1,17 @@
 """“Find and List Directories”: every line directory, search, pages, orphans (admin-only step 4)."""
 
-import html
+import re
+
+from ciscoapps_client import lists, texts
+from ciscoapps_client.reading import read
 
 from ciscopdm.store import DirectoryRow
-from ciscopdm.web import linelist
-from ciscopdm.web.linelist import PAGE_ROWS, line_rows, page_of, row_matches
+from ciscopdm.web import linelist, views
+from ciscopdm.web.linelist import SEARCH_FIELDS, line_rows
+from ciscopdm.web.views import LINE_COLUMNS
 from tests.conftest import K1
 from tests.test_access import INV
-from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, web  # noqa: F401 - pytest fixture
+from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, page, web  # noqa: F401 - pytest fixture
 
 
 def rows(directories=()):
@@ -38,7 +42,11 @@ def test_search_by_every_field():
     found = list(rows([DirectoryRow("+33199009101", "Maison", 0, 0), DirectoryRow("+33199999999", None, 0, 0)]).values())
 
     def hits(field, op, query):
-        return [r.number for r in found if row_matches(r, field, op, query, "FR")]
+        listing = lists.listing({"field": field, "op": op, "q": query}, {}, "lines", path="/n/", columns=LINE_COLUMNS,
+                                search=tuple(SEARCH_FIELDS), words=SEARCH_FIELDS)
+        shown = [r.number for r in linelist.show(listing, found, "FR", lambda row: "")]
+        assert listing.conditions[0].text == query  # shown again as typed
+        return shown
 
     assert hits("number", "begins", "019900") == ["+33199009101"]  # national digits
     assert hits("number", "begins", "+33 1 40 00 09") == ["+33140000900", "+33140000999"]
@@ -53,14 +61,6 @@ def test_search_by_every_field():
     assert hits("user", "empty", "") == ["+33199999999"]  # no phone, so no user
 
 
-def test_pages():
-    assert page_of([], 1) == ([], 1, 1)
-    items = list(range(PAGE_ROWS * 2 + 1))
-    assert page_of(items, 1)[0] == items[:PAGE_ROWS]
-    assert page_of(items, 3) == ([items[-1]], 3, 3)
-    assert page_of(items, 99)[1:] == (3, 3) and page_of(items, 0)[1] == 1  # clamped
-
-
 # ----- the page ---------------------------------------------------------------------
 
 
@@ -68,25 +68,34 @@ def test_the_list_shows_lines_phones_users_and_state(web):
     client, state, *_ = web
     login(client)
     state.store.set_label("+33199999999", "Ancienne ligne")
-    page = html.unescape(client.get("/ui/n/").text)
-    assert "Lines (DN / Partition)" in page and "Phones" in page and "Users" in page
-    assert "2900 / PT_30A" in page and "SEP000000000002" in page and "dlee" in page
-    assert "Ancienne ligne" in page and "No Line" in page and "In Service" in page
-    assert "Find Directory where" in page and '<option value="partition"' in page
+    found = page(client, "/ui/n/")
+    assert found.title == "Find and List Directories"
+    assert found.headings == ["Number", "Display Name", "Lines (DN / Partition)", "Phones", "Users", "Sources", "Contacts",
+                              "State"]
+    rows = {row[0]: row for row in found.rows}
+    assert rows["+33140000900"][2:5] == ["2900 / PT_30A", "SEP000000000001 (Cisco 8845) SEP000000000002 (Cisco 8845)",
+                                          "dlee gbernard"]
+    assert rows["+33140000900"][-1] == "In Service"
+    assert (rows["+33199999999"][1], rows["+33199999999"][-1]) == ("Ancienne ligne", "No Line")
+    search = found.root.first("select", name="field")
+    assert "Find Directory where" in found.root.text and [o.text for o in search.all("option")] == list(SEARCH_FIELDS.values())
 
 
 def test_pages_of_the_list_keep_the_search(web, monkeypatch):
     client, *_ = web
     login(client)
-    monkeypatch.setattr(linelist, "PAGE_ROWS", 2)
-    first = html.unescape(client.get("/ui/n/", params={"field": "number", "op": "begins", "q": "+33 1 4"}).text)
-    assert "(1 - 2 of 4)" in first and "Page 1 of 2" in first
-    assert f'href="{BASE}/n/?field=number&op=begins&q=%2B33+1+4&p=2"' in first
-    second = html.unescape(client.get("/ui/n/", params={"field": "number", "op": "begins", "q": "+33 1 4",
-                                                        "p": "2"}).text)
-    assert "(3 - 4 of 4)" in second and "Page 2 of 2" in second and "Previous Page" in second
-    assert "(1 - 2 of 5)" in html.unescape(client.get("/ui/n/?p=abc").text)  # a bad page: the first
-    assert "Page 3 of 3" in html.unescape(client.get("/ui/n/?p=999").text)  # past the end: the last
+    monkeypatch.setattr(lists, "PAGE_ROWS", 2)
+
+    def counts(found):
+        return re.search(r"\(.*?\)", found.root.first("div", class_="cuesTableTitleButtonRow").text).group()
+
+    first = page(client, "/ui/n/", field="number", op="begins", q="+33 1 4")
+    assert counts(first) == "(1 - 2 of 4)" and first.link("Previous Page").endswith("&p=1")
+    assert first.link("Next Page") == f"{BASE}/n/?field=number&op=begins&q=%2B33+1+4&p=2"
+    second = page(client, "/ui/n/", field="number", op="begins", q="+33 1 4", p="2")
+    assert counts(second) == "(3 - 4 of 4)"
+    assert counts(page(client, "/ui/n/", p="abc")) == "(1 - 2 of 5)"  # a bad page: the first
+    assert counts(page(client, "/ui/n/", p="999")) == "(5 - 5 of 5)"  # past the end: the last
 
 
 def test_only_a_directory_no_line_carries_can_be_deleted(web):
@@ -94,40 +103,125 @@ def test_only_a_directory_no_line_carries_can_be_deleted(web):
     login(client)
     state.store.add_source("+33199999999", "csv", "Vieux", contacts=[])
     state.store.add_source("+33140000101", "csv", "Clients", contacts=[])
-    orphan_page = client.get("/ui/n/33199999999").text
-    assert 'form="deleteform"' in orphan_page
-    assert 'form="deleteform"' not in client.get("/ui/n/33140000101").text  # a line carries it
+    assert page(client, "/ui/n/33199999999").toolbar == ["Save", "Delete"]
+    assert page(client, "/ui/n/33140000101").toolbar == ["Save"]  # a line carries it
 
-    def delete(digits, **extra):
-        return client.post(
-            f"/ui/n/{digits}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), **extra},
-            headers=ORIGIN,
-        )
-
-    asked = delete("33199999999")
-    assert asked.status_code == 200 and "No CUCM line has this number any more" in html.unescape(asked.text)
+    question = page(client, "/ui/n/33199999999/delete")
+    assert question.status_code == 200 and question.toolbar == ["Delete", "Cancel"]
+    assert "+33199999999" in question.root.text
     assert "+33199999999" in state.store.labels()  # not yet
-    refused = delete("33140000101", confirm="1")
-    assert refused.status_code == 303 and "+33140000101" in state.store.labels()
-    assert "still carries this number" in html.unescape(client.get("/ui/n/33140000101").text)
-    done = delete("33199999999", confirm="1")
-    assert done.status_code == 303 and done.headers["location"] == BASE + "/n/"
+    for method in ("GET", "POST"):
+        refused = client.request(method, "/ui/n/33140000101/delete", headers=ORIGIN, data={
+            "csrf": csrf_of(admin), "form": new_form(admin), "action": "yes"} if method == "POST" else None)
+        assert refused.status_code == 303 and "+33140000101" in state.store.labels()
+        assert "still carries +33140000101" in page(client, "/ui/n/33140000101").status[0][1]
+    done = question.press(client, "Delete", headers=ORIGIN)
+    assert done.status_code == 303 and done.url.endswith("/n/33199999999/delete")
     assert "+33199999999" not in state.store.labels() and state.store.sources("+33199999999") == []
-    assert "Directory of +33199999999 deleted." in html.unescape(client.get("/ui/n/").text)
-    assert delete("33140000102", confirm="1").status_code == 404  # a line's number, nothing stored
+    assert page(client, "/ui/n/").status == [("info", texts.DELETED)]
+    again = client.get("/ui/n/33140000102/delete")  # a line's number, nothing stored
+    assert again.status_code == 404
 
 
 def test_nothing_is_deleted_while_cucm_has_not_been_read(web):
     client, state, _, admin = web
     login(client)
     state.store.add_source("+33199999999", "csv", "Vieux", contacts=[])
+    question = page(client, "/ui/n/33199999999/delete")
     state.inventory = None
-    response = client.post(
-        "/ui/n/33199999999/delete",
-        data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"},
-        headers=ORIGIN,
-    )
-    assert response.status_code == 303 and "+33199999999" in state.store.labels()
+    assert question.press(client, "Delete", headers=ORIGIN).status_code == 303
+    assert "+33199999999" in state.store.labels()
+    assert "cannot check" in page(client, "/ui/n/33199999999").status[0][1]
+
+
+# ----- “Delete Selected”: only the directories without a line -------------------------
+
+
+def left_over(state, *numbers):
+    for number in numbers:
+        state.store.add_source(number, "csv", "Vieux", contacts=[])
+
+
+def test_the_directories_without_a_line_are_deleted_together(web):
+    client, state, _, admin = web
+    login(client)
+    assert page(client, "/ui/n/").toolbar == []  # no row can be ticked
+    left_over(state, "+33199999997", "+33199999998", "+33199999999", "+33140000101")
+    found = page(client, "/ui/n/")
+    assert found.toolbar == found.bottom == ["Select All", "Clear All", "Delete Selected"]
+    boxes = {lists.split_key(n.attrs["value"])[0]: n.attrs["value"] for n in found.root.all("input", name="selected")}
+    assert list(boxes) == ["+33199999997", "+33199999998", "+33199999999"]  # not one with a line
+    nothing = found.press(client, "Delete Selected", headers=ORIGIN)
+    assert nothing.status_code == 303 and page(client, "/ui/n/").status[0] == (
+        "error", texts.none_selected("Directories"))
+    found = page(client, "/ui/n/")
+    question = found.press(client, "Delete Selected", headers=ORIGIN, tick=[boxes["+33199999997"], boxes["+33199999998"]])
+    assert question.status_code == 200 and "+33199999997" in question.root.text and "+33199999999" not in question.root.text
+    assert "+33199999997" in state.store.labels()  # not yet
+    # One of them gets a source meanwhile: it is not the one that the question named.
+    left_over(state, "+33199999998")
+    assert question.press(client, "Delete", headers=ORIGIN).status_code == 303
+    assert "+33199999997" not in state.store.labels() and "+33199999998" in state.store.labels()
+    lines = page(client, "/ui/n/").status
+    assert ("info", texts.records_deleted(1)) in lines
+    assert ("error", "+33199999998 was changed since the question was shown: it was not deleted. Try again.") in lines
+
+
+def test_each_directory_is_checked_again_right_before_it_goes(web, monkeypatch):
+    client, state, _, admin = web
+    login(client)
+    left_over(state, "+33199999997", "+33199999998", "+33199999999")
+    found = page(client, "/ui/n/")
+    boxes = [n.attrs["value"] for n in found.root.all("input", name="selected")]
+    question = found.press(client, "Delete Selected", headers=ORIGIN, tick=boxes)
+    remove, carries = state.store.remove_directory, type(state.inventory).carries
+
+    def meanwhile(number):
+        if number == "+33199999997":  # while the first one goes: a line gets the second, another administrator deletes the third
+            monkeypatch.setattr(type(state.inventory), "carries",
+                                lambda self, e164: e164 == "+33199999998" or carries(self, e164))
+            remove("+33199999999")
+        return remove(number)
+
+    monkeypatch.setattr(state.store, "remove_directory", meanwhile)
+    question.press(client, "Delete", headers=ORIGIN)
+    assert "+33199999998" in state.store.labels() and "+33199999997" not in state.store.labels()
+    lines = page(client, "/ui/n/").status
+    assert ("info", texts.records_deleted(1)) in lines and ("error", texts.gone("+33199999999")) in lines
+    assert any("still carries +33199999998" in text for _, text in lines)
+
+
+def test_a_line_directory_deleted_meanwhile_is_said(web, monkeypatch):
+    client, state, *_ = web
+    login(client)
+    left_over(state, "+33199999999")
+    question = page(client, "/ui/n/33199999999/delete")
+    remove = state.store.remove_directory
+    monkeypatch.setattr(state.store, "remove_directory", lambda number: remove(number) and remove(number))  # another one first
+    question.press(client, "Delete", headers=ORIGIN)
+    assert page(client, "/ui/n/").status == [("error", texts.gone("+33199999999"))]
+
+
+def test_a_directory_whose_line_came_back_is_not_deleted(web):
+    client, state, _, admin = web
+    login(client)
+    left_over(state, "+33199999999", "+33140002500")
+    found = page(client, "/ui/n/")
+    boxes = [n.attrs["value"] for n in found.root.all("input", name="selected")]
+    question = found.press(client, "Delete Selected", headers=ORIGIN, tick=boxes)
+    state.inventory = em_inventory()  # +33140002500: a device profile's line, now
+    question.press(client, "Delete", headers=ORIGIN)
+    assert "+33199999999" not in state.store.labels() and "+33140002500" in state.store.labels()
+    lines = page(client, "/ui/n/").status
+    assert lines[0][0] == "error" and "still carries +33140002500" in lines[0][1]
+    # A crafted form cannot name a directory with a line either.
+    left_over(state, "+33140000101")
+    row = next(d for d in state.store.directories() if d.number == "+33140000101")
+    from ciscopdm.web.views import _directory_row_key
+
+    client.post("/ui/n/delete", headers=ORIGIN, data={"csrf": csrf_of(admin), "form": new_form(admin), "action": "yes",
+                                                      "selected": _directory_row_key(row)})
+    assert "+33140000101" in state.store.labels()
 
 
 # ----- lines not in use right now (found by the review of step 4) ----------------------
@@ -180,36 +274,50 @@ def test_a_profile_fault_is_noted_and_blocks_deleting():
     assert inv.lines_complete is False and "device profiles' lines could not be read" in inv.notes[-1]
 
 
+def test_a_directory_changed_since_its_question_is_asked_again(web):
+    client, state, _, _admin = web
+    login(client)
+    first = state.store.add_source("+33199999999", "csv", "Ancien", contacts=[])
+    question = page(client, "/ui/n/33199999999/delete")
+    state.store.remove_source(first)
+    since = state.store.add_source("+33199999999", "csv", "Neuf", contacts=[])  # as many sources, another one
+    again = question.press(client, "Delete", headers=ORIGIN)
+    assert again.status_code == 409 and state.store.source(since) is not None
+    assert views.CHANGED_SINCE.format(record="+33199999999") in again.root.text
+    assert again.press(client, "Delete", headers=ORIGIN).status_code == 303 and state.store.source(since) is None
+
+
 def test_a_directory_on_a_line_hidden_by_em_or_on_a_profile_cannot_be_deleted(web):
     client, state, _, admin = web
     login(client)
+
+    def delete(digits):
+        return client.post(f"/ui/n/{digits}/delete", headers=ORIGIN,
+                           data={"csrf": csrf_of(admin), "form": new_form(admin), "action": "yes"})
+
     state.inventory = em_inventory()
     for number in ("+33199009101", "+33140002500"):
         state.store.add_source(number, "csv", "Garder", contacts=[])
         digits = number[1:]
-        page = html.unescape(client.get(f"/ui/n/{digits}").text)
-        assert 'form="deleteform"' not in page and ("Extension Mobility" in page or "mobility profile" in page)
-        response = client.post(
-            f"/ui/n/{digits}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"}, headers=ORIGIN
-        )
-        assert response.status_code == 303 and number in state.store.labels()
+        shown = page(client, f"/ui/n/{digits}")
+        assert "Delete" not in shown.toolbar
+        assert "Extension Mobility" in shown.root.text or "mobility profile" in shown.root.text
+        assert delete(digits).status_code == 303 and number in state.store.labels()
     state.inventory = em_inventory(complete=False)
     state.store.add_source("+33199999999", "csv", "Vieux", contacts=[])
-    assert 'form="deleteform"' not in client.get("/ui/n/33199999999").text
-    response = client.post(
-        "/ui/n/33199999999/delete", data={"csrf": csrf_of(admin), "form": new_form(admin), "confirm": "1"}, headers=ORIGIN
-    )
+    assert "Delete" not in page(client, "/ui/n/33199999999").toolbar
+    delete("33199999999")
     assert "+33199999999" in state.store.labels()
-    assert "cannot check" in html.unescape(client.get("/ui/n/33199999999").text)
-    assert "To Check" in html.unescape(client.get("/ui/n/").text)
+    assert "cannot check" in page(client, "/ui/n/33199999999").status[0][1]
+    assert "To Check" in {row[-1] for row in page(client, "/ui/n/").rows}
 
 
 def test_an_orphans_page_has_delete_in_both_bars_and_odd_pages_are_page_1(web):
     client, state, *_ = web
     login(client)
     state.store.add_source("+33199999999", "csv", "Vieux", contacts=[])
-    page = client.get("/ui/n/33199999999").text
-    assert page.count('form="deleteform"') == 2  # the toolbar and the bottom bar, as in CUCM
+    shown = page(client, "/ui/n/33199999999")
+    assert "Delete" in shown.toolbar and "Delete" in shown.bottom  # the toolbar and the bottom bar, as in CUCM
     for odd in ("%C2%B2", "-1", "1.5", "0x2", "9" * 12):
         response = client.get(f"/ui/n/?p={odd}")
-        assert response.status_code == 200 and "(1 - 6 of 6)" in html.unescape(response.text)  # page 1
+        assert response.status_code == 200 and len(read(response).rows) == 6  # page 1

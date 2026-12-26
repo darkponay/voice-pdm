@@ -672,28 +672,29 @@ def test_a_generated_sources_preview_names_the_kinds_in_the_pages_language(web):
     lang = "en"  # the pages' language
     test_client, state, admin = ready(web)
     form = {"csrf": csrf_of(admin), "form": new_form(admin), "action": "preview", "kind": "cucm_users",
-            "name": "Équipe", "ldap": ["LDS-A"], "number": ["telephone", "mobile"], "names": "{lastname} {firstname}",
-            "dial": "dn"}
+            "name": "Équipe", "ldap": ["", "LDS-A"], "all-ldap": "0", "local": "0", "number": ["", "telephone", "mobile"],
+            "partition": "", "names": "{lastname} {firstname}", "fixes": "", "dial": "dn"}
     shown = html.unescape(test_client.post("/ui/n/33140000101/src/new", data=form,
                                            headers=ORIGIN,
                                            files={"file": ("", b"", "application/octet-stream")}).text)
     kinds = kind_names(lang)
     assert f"<td>Dupont Jean ({kinds['work']})</td>" in shown, lang  # work
     assert f"<td>Dupont Jean ({kinds['mobile']})</td>" in shown, lang
-    # The form's note names them as a phone in the page's language does.
-    assert ", ".join(f"“({kinds[k]})”" for k in ("mobile", "home", "work")) in shown, lang
+    # The page's help names them as a phone in the page's language does.
+    topic = html.unescape(test_client.get("/ui/help/sources").text)
+    assert ", ".join(f"“({kinds[k]})”" for k in ("mobile", "home", "work")) in topic, lang
 
 
 def test_deleting_a_shared_directory_quotes_what_phones_show_in_the_pages_language(web):  # noqa: F811
-    from tests.test_web import ORIGIN, csrf_of, new_form
+    from ciscoapps_client.reading import read
+
+    from tests.test_web import ORIGIN
 
     gone = "“Directory deleted”"  # what an English phone shows, quoted in the pages' language
-    test_client, state, _, admin = web
+    test_client, state, _, _admin = web
     key = state.store.add_shared("Fournisseurs")
     login(test_client)
-    headers = ORIGIN
-    done = test_client.post(f"/ui/s/{key}/delete", data={"csrf": csrf_of(admin), "form": new_form(admin),
-                                                         "confirm": "1"}, headers=headers)
+    done = read(test_client.get(f"/ui/s/{key}/delete")).press(test_client, "Delete", headers=ORIGIN)
     assert done.status_code == 303  # CUCM's services not read (no job in tests): it may have one
     assert gone in html.unescape(test_client.get("/ui/s/").text)
 

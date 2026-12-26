@@ -7,7 +7,10 @@ Enterprise Subscription, and Cisco PDM opens it only on those phones (when Check
 
 <h3>Find and List Additional Directories</h3>
 <p>Lists the additional directories with their Display Name, ID, sources, contacts and CUCM Service (where CUCM
-shows it). The search row looks in the display name. Add New creates one (50 at most).</p>
+shows it). The search row looks in the display name. Add New creates one (50 at most). Delete Selected
+deletes the ticked ones after a page that lists each of them with its CUCM services. "Also delete these services from
+CUCM" deletes the services too, each before its directory; at the first refusal of CUCM the deletion stops, and the
+Status box says what was done.</p>
 
 <h3>Add an additional directory</h3>
 <dl>
@@ -27,13 +30,27 @@ sources there.</p>
   <dd>Where the directory shows: every phone (Enterprise Subscription), the devices subscribed in CUCM, or no
     phone, and why.</dd>
   <dt>Opened By</dt>
-  <dd>Whether Cisco PDM refuses the phones CUCM does not show the service on (the subscription check).</dd>
+  <dd>Whether Cisco PDM refuses the phones CUCM does not show the service on (the subscription check). It reads the
+    subscriptions again at every Phone and Line Refresh, and when a phone is refused, at most once a minute.</dd>
   <dt>CUCM Service</dt>
-  <dd>The IP Phone Services whose URL opens this directory, as Cisco PDM last read CUCM: their name, whether they
-    are enabled and on all phones, and the subscribed phones and Extension Mobility profiles with their model
-    and device pool. It points out a service that is not of type Directories, a URL other than Cisco PDM's, and
-    subscriptions that keep an older URL.</dd>
+  <dd>The directory's Service URL, and when Cisco PDM last read CUCM.</dd>
+  <dt>Phone Service</dt>
+  <dd>One for each IP Phone Service whose URL opens this directory: its name, whether it is enabled, and the phones it is
+    on. It points out a service that is not of type Directories, a URL other than Cisco PDM's, and subscriptions that
+    keep an older URL.</dd>
+  <dt>Subscriptions in CUCM</dt>
+  <dd>The subscribed phones and Extension Mobility profiles, with their model and device pool.</dd>
 </dl>
+
+<h3>Show the directory on phones</h3>
+<ol>
+  <li>Publish to CUCM: Cisco PDM creates the IP Phone Service. Or create it in CUCM: Device > Device Settings > Phone
+    Services > Add New, with the Service URL of the directory's page, Service Category XML Service, Service Type
+    Directories.</li>
+  <li>In CUCM, subscribe the phones to it: Device > Phone > Subscribe/Unsubscribe Services, or Bulk Administration; for
+    Extension Mobility, the device profiles. This step is not needed with On All Phones.</li>
+  <li>Apply Config on the phones.</li>
+</ol>
 
 <h3>CUCM Service buttons</h3>
 <p>Each asks first, reads CUCM again right before writing, and is logged with your user ID.</p>
@@ -41,9 +58,7 @@ sources there.</p>
   <dt>Publish to CUCM</dt>
   <dd>Creates the service: an XML Service of type Directories, with the Service Name you give and the
     directory's Service URL. On All Phones turns on Enterprise Subscription; CUCM allows this choice only when
-    the service is created. Without it, subscribe the phones in CUCM (Device > Phone >
-    Subscribe/Unsubscribe Services, or Bulk Administration; for Extension Mobility, the device profiles), or
-    let users subscribe in Self Care; then Apply Config on the phones.</dd>
+    the service is created.</dd>
   <dt>Update in CUCM</dt>
   <dd>Writes a new Service Name or Enabled state, and puts back Cisco PDM's URL, type and category. After a new
     name or URL, use Update Subscriptions on the service's page in CUCM.</dd>

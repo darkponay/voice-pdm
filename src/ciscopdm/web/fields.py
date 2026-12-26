@@ -1,165 +1,33 @@
-"""The settings the config page sets (config.PAGE_SETTINGS), as its pages show and read them.
+"""The settings that the pages set (config.PAGE_SETTINGS), each with its field.
 
-Each setting has a label, a kind of field, what the page says when a value is refused (its
-placeholders filled where shown: filled(), field_text()), and three conversions that agree
-with each other:
-    shown(cfg, key)      the value a Config holds, as stored in the database (JSON)
-    as_text(field, v)    that value as the form shows it
-    parse(field, text)   what was typed, as it would be stored (FieldProblem if it cannot be)
-so that parse(as_text(shown(...))) gives the same value back: a setting the admin did not
-touch is never seen as changed. check() then validates a value as config.py does (with the
-page's own message), and whole() the complete configuration it would give.
+A field holds the setting's label, its limits, its default, and what the online help says of it: a description is written
+once, here. Three conversions agree with each other:
+
+    shown(cfg, key)            the value a Config holds, as stored in the database (JSON)
+    forms.as_text(field, v)    that value as the form shows it
+    forms.read(), normal()     what was typed, as it would be stored
+
+so that reading what a page shows gives the same value back: a setting the administrator did not touch is never seen as
+changed. problem() then checks a value as config.py does, and whole() the complete configuration it would give.
 """
 
 from __future__ import annotations
 
 import dataclasses
-import hashlib
-import json
-import re
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
+
+from ciscoapps_client.forms import Field
 
 from ciscopdm import config as config_mod
 from ciscopdm.config import Config, ConfigError
 from ciscopdm.net import parse_ip
-from ciscopdm.plural import plural
 
-TEXT_MAX = 255
 LIST_MAX = 50  # names, addresses or prefixes in one list
 NAME_SHOWN = 128  # characters of a refused name that its message repeats
-CR, LF, CRLF = "\r", "\n", "\r\n"
-LIMITS = {"max_writes": config_mod.MAX_LINE_WRITES_PER_DAY,  # the placeholders of the fields' texts
-          "max_minutes": config_mod.MAX_LINE_SYNC_MINUTES}
-
-
-def refused(count: int) -> str:
-    """What a page says when `count` values are refused."""
-    return plural("{count} value to correct (marked under the fields).",
-                  "{count} values to correct (marked under the fields).", count).format(count=count)
-
-
-class FieldProblem(Exception):
-    """A value typed on a page cannot be used: `message` says why."""
-
-    def __init__(self, key: str, message: str) -> None:
-        super().__init__(message)
-        self.key = key
-        self.message = message
-
-
-@dataclass(frozen=True)
-class Field:
-    key: str  # "section.name", as config.PAGE_SETTINGS
-    label: str
-    kind: str  # "text", "int", "words" (spaces, commas or lines), "choice", "bool"
-    note: str  # under the field: what it is ({max_writes}, {max_minutes}: LIMITS)
-    error: str  # when a value is refused (as the note)
-    choices: tuple[tuple[str, str], ...] = ()  # (value, as the page names it)
-    required: bool = False
-    size: int = 40
-    placeholder: str = ""
-
-    @property
-    def name(self) -> str:
-        """The form field's name ("phones.language" -> "phones-language")."""
-        return self.key.replace(".", "-").replace("_", "-")
-
-
-YES_NO = (("1", "Yes"), ("0", "No"))
-CHOOSE = "Choose one of the values offered."
-
-FIELDS: dict[str, Field] = {f.key: f for f in (
-    Field("general.default_region", "Country of National Numbers", "text",
-          "The country of numbers written without a country code, like 01 23 45 67 89: a two-letter code (FR, BE, "
-          "CH…).",
-          "Type a known two-letter country code (FR, BE, CH, GB for the United Kingdom…).",
-          required=True, size=4, placeholder="FR"),
-    Field("cucm.risport_nodes", "RisPort70 Nodes", "words",
-          "The CUCM servers asked where the phones are registered, tried in order: one name or IP address per line. "
-          "Empty: the publisher, which answers for the whole cluster.",
-          "One node per line: its name (FQDN) or IP address, without https://, port or path.", size=40),
-    Field("cucm.device_ownership", "A User's Phones", "choice",
-          "The phones that belong to a CUCM user (the Users column of the line directories' list).",
-          CHOOSE,
-          choices=(("owner", "Owned (Owner User ID)"), ("controlled", "Controlled (Controlled Devices)"),
-                   ("both", "Either one"))),
-    Field("cucm.inventory_refresh_seconds", "Phone and Line Refresh (seconds)", "int",
-          "The interval between two complete readings of the phones, lines and users through AXL (60 at least).",
-          "A number of seconds, 60 at least.", size=8),
-    Field("cucm.registration_refresh_seconds", "Registration Refresh (seconds)", "int",
-          "The interval between two readings, through RisPort70, of each phone's IP address (30 at least).",
-          "A number of seconds, 30 at least.", size=8),
-    Field("cucm.registration_max_age_seconds", "Registration Validity (seconds)", "int",
-          "How long the IP addresses read stay in use when RisPort70 no longer answers (at least twice their "
-          "refresh).",
-          "A number of seconds, 60 at least and at least twice the registration refresh.", size=8),
-    Field("phones.expressway_ips", "Expressway-C Addresses", "words",
-          "The internal IP addresses of the Expressway-C servers: requests that come from them go through MRA. One "
-          "per line.",
-          "One IP address per line.", size=40),
-    Field("phones.mra_policy", "Phones Through MRA", "choice",
-          "Requests from phones through MRA (Expressway): the IP address check cannot be done on them.",
-          CHOOSE,
-          choices=(("reject", "Rejected"), ("trust", "Accepted without checking the IP address (weaker)"))),
-    Field("phones.dial_format", "Dial Format", "choice",
-          "How the phone dials a number from the directory.",
-          CHOOSE,
-          choices=(("e164", "+33123456789 (CUCM routes + numbers)"),
-                   ("prefix", "Outside prefix, then the national number"))),
-    Field("phones.outside_prefix", "Outside Prefix", "text",
-          "Dialed before the national number when the dial format is “Outside prefix” (often 0).",
-          "The outside prefix contains only digits (often 0), or nothing.", size=6),
-    Field("phones.language", "Default Screen Language", "choice",
-          "Each phone's screens follow its User Locale in CUCM: during an Extension Mobility login, the user's, "
-          "else the device profile's; logged out, its Log Out Profile's when Extension Mobility is enabled and that "
-          "is a user device profile; then the phone's own, else its Common Device Configuration's, else the "
-          "enterprise parameter Default User Locale. This language is for the phones whose User Locale is in a "
-          "language Cisco PDM has no screens in, and for every phone before CUCM has been read.", CHOOSE,
-          choices=(("en", "English"), ("fr", "French"), ("de", "German"), ("es", "Spanish"))),
-    Field("phones.device_prefixes", "Device Name Prefixes", "words",
-          "The device name beginnings allowed on Cisco PDM's screens: SEP for desk phones (Jabber, CSF, TCT or BOT, "
-          "is refused: its IP address does not identify anyone).",
-          "At least one prefix, in letters and digits only (SEP for desk phones).", size=20),
-    Field("phones.line_sync_minutes", "Directory Sync Interval (Minutes)", "int",
-          "The time between two passes of the directory sync job (System > Directory Sync Jobs), from the end of "
-          "one pass to the start of the next. Its safety spacings stay the same whatever it is: a removal waits "
-          "for 3 passes at least 10 minutes apart, and two writes of a phone are at least 60 minutes apart. From 1 "
-          "to {max_minutes}.",
-          "A number of minutes from 1 to {max_minutes}.", size=4),
-    Field("phones.line_writes_per_day", "Directory Sync Writes per Phone (24 Hours)", "int",
-          "How many times in 24 hours the directory sync job may write one phone's services. Each write restarts the "
-          "phone, and two writes of a phone are at least 60 minutes apart. Beyond it, the phone is left alone until "
-          "the next Start Processing on System > Directory Sync Jobs. From 1 to {max_writes}.",
-          "A number from 1 to {max_writes}.", size=4),
-    Field("phones.line_services_excluded", "Devices Left Out of Directory Sync", "words",
-          "The CUCM device names that the directory sync never writes, one per line or separated by commas: their "
-          "subscriptions stay as they are, so a line directory's service one of them is subscribed to is not "
-          "removed. Empty: none.",
-          "Device names of 1 to 50 characters, in letters, digits, “.”, “_” and “-” only.", size=20),
-    Field("phones.check_subscriptions", "Check Subscriptions", "bool",
-          "An Additional Directory opens only on the phones subscribed to its IP Phone Service in CUCM (or all, with "
-          "Enterprise Subscription). No: any registered phone that has its address.",
-          "Choose Yes or No.", choices=YES_NO),
-    Field("web.phone_base_url", "Cisco PDM Address for Phones", "text",
-          "The address through which the phones reach Cisco PDM (Apache), in http://, for example "
-          "http://server.example.net/pdm.",
-          "An http:// (or https://) address like http://server.example.net/pdm, without “?” or “#”.",
-          required=True, size=50, placeholder="http://server.example.net/pdm"),
-)}
-assert set(FIELDS) == set(config_mod.PAGE_SETTINGS), "every page setting has a field"
-
-
-def field_text(message: str) -> str:
-    """One of a field's texts (its note or error), LIMITS filled in."""
-    return message.format(**LIMITS) if message else message
-
-
-def filled(field: Field) -> Field:
-    """`field` as a page shows it: its texts with LIMITS filled in."""
-    return dataclasses.replace(field, note=field_text(field.note), error=field_text(field.error))
+CHECK_SUBSCRIPTIONS = "phones.check_subscriptions"
+PHONE_URL = "web.phone_base_url"
 
 
 def shown(cfg: Config, key: str) -> Any:
@@ -173,100 +41,156 @@ def shown(cfg: Config, key: str) -> Any:
     return value
 
 
-def as_text(field: Field, value: Any) -> str:
-    """A stored value as its form field shows it."""
-    if field.kind == "words":
-        return "\n".join(str(v) for v in value or ())
-    if field.kind == "bool":
-        return "1" if value else "0"
-    return "" if value is None else str(value)
+_DEFAULTS = config_mod.parse({}, Path("config.toml"), {})
 
 
-def parse(field: Field, text: str) -> Any:
-    """What was typed in a field, as it would be stored. FieldProblem if it cannot be."""
-    text = text.replace("\r\n", "\n").replace("\r", "\n")
-    if field.kind == "words":
-        values: list[str] = []
-        for part in re.split(r"[\s,;]+", text):
-            part = _clean(part)
-            if part and part.casefold() not in {v.casefold() for v in values}:
-                values.append(part)
-        if len(values) > LIST_MAX:
-            raise FieldProblem(field.key, "{max} values at most.".format(max=LIST_MAX))
-        if field.key == "phones.device_prefixes":
-            values = [v.upper() for v in values]
-        elif field.key == "phones.line_services_excluded":
-            # ASCII names only: upper() turns some other letters into A-Z (U+017F into "S"), and check()
-            # must refuse them as typed.
-            values = [v.upper() if v.isascii() else v for v in values]
-        if field.key == "phones.expressway_ips":
-            ips = [parse_ip(v) for v in values]
-            if any(ip is None for ip in ips):
-                raise FieldProblem(field.key, field_text(field.error))
-            values = sorted({str(ip) for ip in ips})
-        return values
-    value = _clean(text)
-    if len(value) > TEXT_MAX:
-        raise FieldProblem(field.key, "{max} characters at most.".format(max=TEXT_MAX))
-    if field.kind == "int":
-        if not re.fullmatch(r"[0-9]{1,8}", value):
-            raise FieldProblem(field.key, field_text(field.error))
-        return int(value)
-    if field.kind in ("choice", "bool"):
-        if value not in {c for c, _name in field.choices}:
-            raise FieldProblem(field.key, field_text(field.error))
-        return value == "1" if field.kind == "bool" else value
-    if field.key == "general.default_region":
-        value = value.upper()
-    elif field.key == "web.phone_base_url":
-        value = value.rstrip("/")
+def _field(key: str, label: str, kind: str = "text", choices: tuple[tuple[str, str], ...] = (), **more: Any) -> Field:
+    return Field(key, label, kind, choices, default=shown(_DEFAULTS, key), **more)
+
+
+def _seconds(key: str, label: str, low: int, help: str) -> Field:
+    return _field(key, label, "int", required=True, size=8, longest=8, low=low, error=f"{low} seconds at least.", help=help)
+
+
+FIELDS: dict[str, Field] = {f.key: f for f in (
+    # ----- CUCM Refresh Settings -----
+    _seconds("cucm.inventory_refresh_seconds", "Phone and Line Refresh (seconds)", 60,
+             "The interval between two complete readings of the phones, lines and users through AXL. It does not set when the "
+             "directory sync job runs: its passes read CUCM afresh at their own interval, Directory Sync Interval (Minutes) on "
+             "Phone Settings."),
+    _field("cucm.device_ownership", "A User's Phones", "choice",
+           (("owner", "Owned (Owner User ID)"), ("controlled", "Controlled (Controlled Devices)"), ("both", "Either one")),
+           help="Which phones belong to a CUCM user, as the Users column of the line directories' list shows them: the phones "
+                "they own (Owner User ID), the phones they control (Controlled Devices), or either one."),
+    _seconds("cucm.registration_refresh_seconds", "Registration Refresh (seconds)", 30,
+             "The interval between two readings, through RisPort70, of each phone's IP address."),
+    _seconds("cucm.registration_max_age_seconds", "Registration Validity (seconds)", 60,
+             "How long the IP addresses read stay in use when RisPort70 no longer answers: at least twice the registration "
+             "refresh. After that, phones are told the service is unavailable."),
+    _field("cucm.risport_nodes", "RisPort70 Nodes", "words", size=40, after="(one per line)",
+           error="One node per line: its name (FQDN) or IP address, without https://, port or path.",
+           help="The CUCM servers asked where the phones are registered, tried in order, one per line. Empty: the publisher, "
+                "which answers for the whole cluster. As these servers get the account's password, each must be a server of "
+                "this cluster (Cisco Unified CM Administration > System > Server), and it is tested before the page is saved. "
+                "Another publisher on Cisco Apps Administration empties this field."),
+    # ----- Phone Settings -----
+    _field(PHONE_URL, "Cisco PDM Address for Phones", required=True,
+           error="An http:// (or https://) address like http://server.example.net/pdm, without “?” or “#”.",
+           help="The address through which the phones reach Cisco PDM, usually in http://, for example "
+                "http://server.example.net/pdm. It is the start of every service URL Cisco PDM gives to CUCM (each additional "
+                "directory's and each line directory's)."),
+    _field("phones.language", "Default Screen Language", "choice",
+           (("en", "English"), ("fr", "French"), ("de", "German"), ("es", "Spanish")),
+           help="The language of Cisco PDM's screens on the phones whose User Locale in CUCM is in a language other than "
+                "English, French, German or Spanish, and on every phone before Cisco PDM has read CUCM. Every other phone "
+                "follows its User Locale: see <a href=\"#screen-language\">The phones' language</a>."),
+    _field("general.default_region", "Country of National Numbers", required=True, size=4,
+           error="Type a known two-letter country code (FR, BE, CH, GB for the United Kingdom…).",
+           help="The country of numbers written without a country code, like 01 23 45 67 89: a two-letter code (FR, BE, CH…). "
+                "Imported numbers are stored in the international format (+E.164)."),
+    _field("phones.dial_format", "Dial Format", "choice",
+           (("e164", "+33123456789 (CUCM routes + numbers)"), ("prefix", "Outside prefix, then the national number")),
+           help="How the phone dials a number from a directory: in the international format (+33123456789, when CUCM routes "
+                "\"+\" numbers), or the outside prefix then the national number."),
+    _field("phones.outside_prefix", "Outside Prefix", size=6,
+           error="The outside prefix contains only digits (often 0), or nothing.",
+           help="Dialed before the national number with the dial format \"Outside prefix\" (often 0)."),
+    _field(CHECK_SUBSCRIPTIONS, "Check Subscriptions", "bool",
+           note="Without this check, any registered phone that has the address of an additional directory can open it.",
+           help="An additional directory opens only on the phones subscribed to its IP Phone Service in CUCM (or on every phone, "
+                "with Enterprise Subscription). Without this check, any registered phone that has its address can open it."),
+    _field("phones.device_prefixes", "Device Name Prefixes", "words", required=True, size=20, after="(one per line)",
+           error="At least one prefix, in letters and digits only (SEP for desk phones).",
+           help="The device name beginnings allowed on Cisco PDM's screens: SEP for desk phones. Jabber devices are refused: "
+                "their IP address does not identify anyone. The directory sync writes to these phones only."),
+    _field("phones.line_sync_minutes", "Directory Sync Interval (Minutes)", "int", required=True, size=4, low=1,
+           high=config_mod.MAX_LINE_SYNC_MINUTES,
+           help="The time between two passes of the directory sync job, from the end of one pass to the start of the next. A pass "
+                "that ended with work left (its 50 writes, or its 15 minutes) is followed at once, whatever it is. It sets when "
+                "the passes come, and nothing else: the job's safety spacings stay the same whatever the interval. A removal is "
+                "written only once 3 passes at least 10 minutes apart planned it (20 minutes at the earliest: usually 20 to 30 "
+                "minutes after the change with the default interval, two to three intervals with a longer one); two writes of a "
+                "phone are at least 60 minutes apart; a pass ends after 15 minutes; phones that are not registered are written "
+                "3 every 10 minutes at most; and a started job whose last turn is more than 24 hours old stops. A shorter "
+                "interval reads CUCM more often (each pass reads the lines and the services)."),
+    _field("phones.line_writes_per_day", "Directory Sync Writes per Phone (24 Hours)", "int", required=True, size=4, low=1,
+           high=config_mod.MAX_LINE_WRITES_PER_DAY,
+           help="How many times in 24 hours the directory sync job may write one phone's services. Each write restarts the "
+                "phone, and two writes of a phone are at least 60 minutes apart. Beyond it, the phone is left alone until the "
+                "next Start Processing on Directory Sync Jobs: something undoes Cisco PDM's writes (Self Care, a change in CUCM, "
+                "a directory renamed again, or a bug). It limits the job only: the writes of <code>cisco-pdm directory-sync "
+                "apply</code> and <code>restore</code> are not counted, but the job writes no phone within 60 minutes of them. "
+                "A new value frees no phone already left alone: Start Processing does."),
+    _field("phones.line_services_excluded", "Devices Left Out of Directory Sync", "words", size=20, after="(one per line)",
+           error="Device names of 1 to 50 characters, in letters, digits, “.”, “_” and “-” only.",
+           help="The CUCM device names that the directory sync never writes, one per line or separated by commas (for example "
+                "phones that cannot load a new configuration). Each name has 1 to 50 characters: letters, digits, \".\", \"_\" "
+                "and \"-\"; case does not matter, and it is kept in upper case. Neither the job nor <code>cisco-pdm "
+                "directory-sync apply</code> subscribes, unsubscribes or rewrites a device listed here, and "
+                "<code>restore</code> refuses it: its changes are held, and listed in Held Items on Directory Sync Jobs until "
+                "this setting changes. Its number still gets its service. Its subscriptions stay as they are, and Cisco PDM "
+                "removes a service only once no device has a row of it: a line directory's service that a device listed here is "
+                "subscribed to is not removed while it is listed (its removal waits, \"1 subscription remains\"). Until a new "
+                "list applies, <code>apply</code> and <code>restore</code> refuse to start (saved settings not applied yet)."),
+    _field("phones.mra_policy", "Phones Through MRA", "choice",
+           (("reject", "Rejected"), ("trust", "Accepted without checking the IP address (weaker)")),
+           help="Requests from phones through Mobile and Remote Access (Expressway), on which the IP address check cannot be "
+                "done: rejected, or accepted without checking the IP address (weaker)."),
+    _field("phones.expressway_ips", "Expressway-C Addresses", "words", size=40, after="(one per line)",
+           error="One IP address per line.",
+           help="The internal IP addresses of the Expressway-C servers, one per line: requests that come from them go through "
+                "MRA."),
+)}
+assert set(FIELDS) == set(config_mod.PAGE_SETTINGS), "every page setting has a field"
+
+
+def with_defaults_of(cfg: Config | None) -> dict[str, Field]:
+    """FIELDS with the defaults of this configuration, the one without any saved setting: the phones' address follows the
+    pages' own (config.py)."""
+    if cfg is None:
+        return FIELDS
+    return {key: dataclasses.replace(field, default=shown(cfg, key)) for key, field in FIELDS.items()}
+
+
+def normal(key: str, value: Any) -> Any:
+    """A value as typed, as it would be stored. Never raises: problem() says what cannot be used."""
+    if key == "phones.device_prefixes":
+        return [v.upper() for v in value]
+    if key == "phones.line_services_excluded":
+        # ASCII names only: upper() turns some other letters into A-Z (U+017F into "S"), and problem() must refuse them as
+        # typed.
+        return [v.upper() if v.isascii() else v for v in value]
+    if key == "phones.expressway_ips":
+        ips = [parse_ip(v) for v in value]
+        return value if None in ips else sorted({str(ip) for ip in ips})
+    if key == "general.default_region":
+        return value.upper()
+    if key == PHONE_URL:
+        return value.rstrip("/")
     return value
 
 
-def parse_lenient(field: Field, text: str) -> Any:
-    """What was typed in a refused field, to show it again as typed (not stored)."""
-    text = text.replace(CRLF, LF).replace(CR, LF)
-    if field.kind == "words":
-        return [_clean(p)[:TEXT_MAX] for p in text.split(LF) if _clean(p)][:LIST_MAX * 2]
-    return _clean(text)[:TEXT_MAX]
-
-
-def _clean(text: str) -> str:
-    """One value as typed: no control characters, white space at its ends dropped."""
-    return "".join(c for c in text if ord(c) >= 32 and ord(c) != 127).strip()
-
-
-def check(field: Field, value: Any, path: Path) -> None:
-    """Validate one value as config.py does, with the page's own message (FieldProblem)."""
-    if field.required and value in ("", [], None):
-        raise FieldProblem(field.key, field_text(field.error))
-    if field.key == "phones.line_services_excluded" and isinstance(value, list):
-        bad = next((v for v in value if not isinstance(v, str) or not config_mod.DEVICE_NAME_RE.fullmatch(v)), None)
+def problem(field: Field, value: Any, path: Path) -> str:
+    """Why this value (as normal() gives it) cannot be used alone, checked as config.py does; "" if it can."""
+    key = field.key
+    if field.kind == "words" and len(value) > LIST_MAX:
+        return f"{LIST_MAX} values at most."
+    if key == "phones.line_services_excluded":
+        bad = next((v for v in value if not config_mod.DEVICE_NAME_RE.fullmatch(v)), None)
         if bad is not None:
-            raise FieldProblem(field.key, "“{name}”: {error}".format(name=str(bad)[:NAME_SHOWN],
-                                                                     error=field_text(field.error)))
-    overrides = {field.key: value}
-    # The rule between the two registration intervals is checked on the whole (fields.whole()):
-    # alone, one of them gets a partner that cannot conflict with it.
-    if field.key == "cucm.registration_refresh_seconds" and isinstance(value, int) and not isinstance(value, bool):
+            return f"“{bad[:NAME_SHOWN]}”: {field.error}"
+    overrides = {key: value}
+    # The rule between the two registration intervals is checked on the whole (whole()): alone, one of them gets a partner
+    # that cannot conflict with it.
+    if key == "cucm.registration_refresh_seconds":
         overrides["cucm.registration_max_age_seconds"] = max(60, 2 * value)
-    elif field.key == "cucm.registration_max_age_seconds":
+    elif key == "cucm.registration_max_age_seconds":
         overrides["cucm.registration_refresh_seconds"] = 30
     try:
         config_mod.parse({}, path, overrides)
     except ConfigError:
-        raise FieldProblem(field.key, field_text(field.error)) from None
-
-
-def problems(values: Mapping[str, Any], path: Path) -> dict[str, str]:
-    """{key: the page's message} for the values that cannot be used, each checked on its own."""
-    out = {}
-    for key, value in values.items():
-        try:
-            check(FIELDS[key], value, path)
-        except FieldProblem as problem:
-            out[key] = problem.message
-    return out
+        return field.error or "This value cannot be used."
+    return ""
 
 
 def whole(path: Path, overrides: Mapping[str, Any]) -> Config:
@@ -287,11 +211,4 @@ def whole_problem(exc: ConfigError) -> tuple[str | None, str]:
     for fragment, key, message in WHOLE_PROBLEMS:
         if fragment in text:
             return key, message
-    return None, "The complete configuration is refused ({reason}).".format(reason=text)
-
-
-def digest(settings: Mapping[str, Any], keys: Iterable[str]) -> str:
-    """A short digest of the settings a page shows: a page saved over settings changed since it
-    was shown is refused."""
-    text = json.dumps({k: settings.get(k) for k in sorted(keys)}, sort_keys=True, default=str)
-    return hashlib.sha256(text.encode()).hexdigest()[:20]
+    return None, f"The complete configuration is refused ({text})."

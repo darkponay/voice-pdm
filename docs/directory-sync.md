@@ -126,7 +126,7 @@ run files do.
 ## The pages of the job
 
 **System > Directory Sync Jobs** is laid out as CUCM's **Bulk Administration > Job Scheduler**: each run of the
-directory sync is a job there. No page has a script. Every administrator may use them.
+directory sync is a job there. Every administrator may use them.
 
 ### Find and List Jobs
 
