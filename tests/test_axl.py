@@ -7,8 +7,8 @@ from xml.etree import ElementTree as ET
 import httpx
 import pytest
 
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.axl import AxlClient, PhoneEntry, PhoneReadError
+from voicepdm.cucm import soap
+from voicepdm.cucm.axl import AxlClient, PhoneEntry, PhoneReadError
 
 SQL_RESPONSE = b"""<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/">
@@ -841,7 +841,7 @@ def test_update_phone_services_refuses_before_any_post(device, entries, why):
 def test_the_check_over_the_whole_body_refuses_what_the_entry_checks_let_through(built, monkeypatch):
     """That check is the last one before CUCM: an entry builder that slips still sends nothing
     with an empty element or xsi:nil in it."""
-    monkeypatch.setattr("ciscopdm.cucm.axl._service_xml", lambda device, place, entry: built)
+    monkeypatch.setattr("voicepdm.cucm.axl._service_xml", lambda device, place, entry: built)
     raised, seen = _update(PHONE, [ENTRY])
     assert isinstance(raised, ValueError) and "an empty element or xsi:nil" in str(raised)
     assert seen == []

@@ -11,13 +11,13 @@ import sqlite3
 
 import pytest
 
-from ciscopdm.config import StalwartConfig
-from ciscopdm.contacts import Contact
-from ciscopdm.server import State
-from ciscopdm.stalwart.client import StalwartAuthError, StalwartError
-from ciscopdm.stalwart.books import more_rights
-from ciscopdm.stalwart.sync import GONE, NOT_READ_ONLY, StalwartSync, book_ref, book_settings, mark_unconfigured
-from ciscopdm.store import Store, StoreError
+from voicepdm.config import StalwartConfig
+from voicepdm.contacts import Contact
+from voicepdm.server import State
+from voicepdm.stalwart.client import StalwartAuthError, StalwartError
+from voicepdm.stalwart.books import more_rights
+from voicepdm.stalwart.sync import GONE, NOT_READ_ONLY, StalwartSync, book_ref, book_settings, mark_unconfigured
+from voicepdm.store import Store, StoreError
 from tests.test_phone import make_state
 from tests.test_stalwart import PASSWORD as PASSWORD_OK
 from tests.test_stalwart import FakeStalwart, card, make_client
@@ -27,7 +27,7 @@ C = [Contact("Alice", "+33612345678", True, "mobile")]
 
 @pytest.fixture
 def store(tmp_path):
-    s = Store(tmp_path / "cisco-pdm.db")
+    s = Store(tmp_path / "voice-pdm.db")
     yield s
     s.close()
 
@@ -58,7 +58,7 @@ def test_book_settings_are_checked():
 
 # ----- the "stalwart" jobs ---------------------------------------------------
 
-SERVER = StalwartConfig("lab", "https://mail.example.test", "cisco-pdm@example.test")
+SERVER = StalwartConfig("lab", "https://mail.example.test", "voice-pdm@example.test")
 
 
 def run(coro):
@@ -142,7 +142,7 @@ def test_entries_are_kept_when_sharing_is_not_known(store, trouble):
     source = store.source(sid)
     assert source.contacts == 1 and source.status == "error" and "kept" in source.message
     if trouble == "more rights":  # the rights beyond reading, in words
-        assert "shared with more rights than reading (write): Cisco PDM" in source.message
+        assert "shared with more rights than reading (write): PDM" in source.message
 
 
 def test_a_refused_login_keeps_the_entries_and_pauses(store, tmp_path):
@@ -155,7 +155,7 @@ def test_a_refused_login_keeps_the_entries_and_pauses(store, tmp_path):
     with pytest.raises(StalwartAuthError):
         run(_refresh(sync))
     assert sync.servers["lab"].paused and store.source(sid).contacts == 1
-    assert "refuses Cisco PDM's login" in store.source(sid).message
+    assert "refuses PDM's login" in store.source(sid).message
 
 
 def test_a_definition_saved_meanwhile_is_not_overwritten(store, monkeypatch):
@@ -233,7 +233,7 @@ def test_stalwart_jobs_never_make_the_service_not_ready(tmp_path):
     try:
         state.jobs["stalwart lab"] = {"error": "refused", "paused": True}
         info = state.health()
-        assert info["paused (Stalwart refused Cisco PDM's login, retried once an hour)"] == ["stalwart lab"]
+        assert info["paused (Stalwart refused PDM's login, retried once an hour)"] == ["stalwart lab"]
         assert info["paused (CUCM refused the password, retried every 35 minutes)"] == []
         assert info["ready"] is (state.inventory is not None and state.registrations_loaded and state.index.version >= 0)
     finally:
@@ -288,7 +288,7 @@ def test_a_new_app_password_gets_a_new_client_and_ends_the_pause(store, tmp_path
     fake = FakeStalwart()
     pause = tmp_path / "stalwart-pause.json"
     sync = StalwartSync(store, (), lambda cfg: make_client(fake, pause_file=pause), region="FR", pause=pause)
-    fake.password = "app_" + "z" * 36  # the app password Cisco PDM has is wrong
+    fake.password = "app_" + "z" * 36  # the app password PDM has is wrong
 
     async def go():
         await sync.reconcile([SERVER], {"lab": "t1"})
@@ -319,10 +319,10 @@ def test_secrets_and_servers_in_the_store(store):
     assert store.secret("stalwart_lab") == "app_" + "a" * 36
     with pytest.raises(StoreError):
         store.add_stalwart_server(SERVER, "x")  # the same name
-    other = StalwartConfig("other", "https://o.example.test", "CISCO-PDM@example.test")
+    other = StalwartConfig("other", "https://o.example.test", "VOICE-PDM@example.test")
     with pytest.raises(StoreError):
         store.add_stalwart_server(other, "x")  # the same login, another case
-    from ciscopdm.store import ServerChanged
+    from voicepdm.store import ServerChanged
 
     assert store.update_stalwart_server(SERVER, revision=0, by="dlee") == 1
     with pytest.raises(ServerChanged):
@@ -335,11 +335,11 @@ def test_secrets_and_servers_in_the_store(store):
     assert store.remove_stalwart_server("lab") is None
 
 
-def test_the_database_is_readable_by_cisco_pdm_only(tmp_path):
+def test_the_database_is_readable_by_pdm_only(tmp_path):
     import os
     import stat
 
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     Store(path).close()
     os.chmod(path, 0o644)
     s = Store(path)  # opened again: made private (it holds passwords)
@@ -351,7 +351,7 @@ def test_the_database_is_readable_by_cisco_pdm_only(tmp_path):
 
 
 def test_old_stalwart_blocks_are_reported_not_read(tmp_path):
-    from ciscopdm import config as config_mod
+    from voicepdm import config as config_mod
     from tests.test_stalwart import write_config
 
     block = '[[stalwart]]\nname = "lab"\nurl = "https://m.test"\nuser = "p@m.test"\n'
@@ -370,7 +370,7 @@ def test_old_stalwart_blocks_are_reported_not_read(tmp_path):
     (("lab", "https://m.test", "p@m.test", 30), "refresh"),
 ])
 def test_stalwart_settings_are_checked(args, field):
-    from ciscopdm.config import StalwartProblem, stalwart_config
+    from voicepdm.config import StalwartProblem, stalwart_config
 
     with pytest.raises(StalwartProblem) as problem:
         stalwart_config(*args)
@@ -379,7 +379,7 @@ def test_stalwart_settings_are_checked(args, field):
     with pytest.raises(StalwartProblem):
         stalwart_config("lab", "https://m.test", "x@m.test", others=[SERVER])
     with pytest.raises(StalwartProblem):
-        stalwart_config("lab2", "https://m.test", "Cisco-Pdm@Example.test", others=[SERVER])
+        stalwart_config("lab2", "https://m.test", "Voice-Pdm@Example.test", others=[SERVER])
 
 
 def test_book_settings_round_trip():
@@ -391,7 +391,7 @@ def test_book_settings_round_trip():
 
 
 def test_a_failing_start_up_mark_never_stops_the_other_jobs(tmp_path, monkeypatch):
-    from ciscopdm import server as server_module
+    from voicepdm import server as server_module
 
     state = make_state(tmp_path)
 
@@ -438,7 +438,7 @@ def test_a_server_named_servers_has_its_own_job(tmp_path):
     state = make_state(tmp_path)
     try:
         built = State(state.cfg, store=state.store, stalwart_client=lambda cfg: make_client(FakeStalwart()))
-        named = StalwartConfig("servers", "https://mail.example.test", "cisco-pdm@example.test")
+        named = StalwartConfig("servers", "https://mail.example.test", "voice-pdm@example.test")
         state.store.add_stalwart_server(named, "app_" + "a" * 36)
 
         async def go():

@@ -2,8 +2,8 @@
 config.PAGE_SETTINGS with its value and its suggested value, checked as at start, new RisPort70 nodes tested
 live before anything is saved, only what changed written, a value equal to its default taken out of the
 database, “Set to Default” (which saves nothing), a page saved over newer settings refused (409), “Settings to
-Apply”, and “Restart Cisco PDM to Apply”, which keeps the login. CUCM's settings, the administrators and the
-time zone are cisco-apps'. Every response and log record is searched for CUCM's password."""
+Apply”, and “Restart PDM to Apply”, which keeps the login. CUCM's settings, the administrators and the
+time zone are voice-apps'. Every response and log record is searched for CUCM's password."""
 
 from __future__ import annotations
 
@@ -15,18 +15,18 @@ import re
 from types import SimpleNamespace
 
 import pytest
-from ciscoapps_client import forms, texts
-from ciscoapps_client.reading import read
-from ciscoapps_client.testing import FakeCiscoApps
+from voiceapps_client import forms, texts
+from voiceapps_client.reading import read
+from voiceapps_client.testing import FakeVoiceApps
 from starlette.testclient import TestClient
 
-from ciscopdm import cli
-from ciscopdm.config import PAGE_SETTINGS, ConfigError
-from ciscopdm.cucm import soap
-from ciscopdm.server import State
-from ciscopdm.store import Store
-from ciscopdm.web import fields, settings
-from ciscopdm.web.views import AdminViews
+from voicepdm import cli
+from voicepdm.config import PAGE_SETTINGS, ConfigError
+from voicepdm.cucm import soap
+from voicepdm.server import State
+from voicepdm.store import Store
+from voicepdm.web import fields, settings
+from voicepdm.web.views import AdminViews
 from tests.conftest import SHARED
 from tests.test_web import BASE, LOGIN, ORIGIN, browser, login
 
@@ -98,9 +98,9 @@ def config_file(tmp_path):
     path.write_text(f"""
 [web]
 admin_base_url = "{BASE}"
-listen_socket = "/run/cisco-pdm/http.sock"
+listen_socket = "/run/voice-pdm/http.sock"
 [database]
-path = "{(tmp_path / 'cisco-pdm.db').as_posix()}"
+path = "{(tmp_path / 'voice-pdm.db').as_posix()}"
 """, encoding="utf-8")
     return path
 
@@ -112,16 +112,16 @@ def without(*keys):
 
 @pytest.fixture
 def site(tmp_path, monkeypatch, caplog):
-    """Cisco PDM, CUCM set up in cisco-apps, some settings saved a while ago, and gbernard logged in. Every
+    """PDM, CUCM set up in voice-apps, some settings saved a while ago, and gbernard logged in. Every
     response is kept, and searched for CUCM's password at the end."""
     caplog.set_level(logging.DEBUG)
     path = config_file(tmp_path)
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     store.set_settings(SET_UP, by=SETUP_BY)
     store.keep_shared_settings(SHARED.dump())
     with store._write(bump=False) as db:
         db.execute("UPDATE setting SET set_at = ?", (OLD,))
-    fake = FakeCiscoApps("cisco-pdm", password=True)
+    fake = FakeVoiceApps("voice-pdm", password=True)
     monkeypatch.setattr(settings, "addresses", no_address)
     cucm = Cucm()
     state = State(cli.effective_config(path), store=store, apps=fake.client(), axl=cucm, ris=cucm)
@@ -181,14 +181,14 @@ def test_the_system_menu_offers_the_two_settings_pages(site):
         assert (label, BASE + path) in menus["System"], label
 
 
-def test_what_cisco_apps_sets_has_no_page_here(site):
+def test_what_voice_apps_sets_has_no_page_here(site):
     """CUCM's address and account, the administrators, the time zone: one page for every application."""
     for path in ("/ui/settings/access", "/ui/admins", "/ui/setup"):
         assert site.client.get(path).status_code == 404, path
     page = site.client.get("/ui/settings/cucm").text
     assert 'type="password"' not in page and "CUCM Publisher" not in page
     # Where they are: the page's topic of the online help.
-    assert "Cisco Apps Administration" in words(site.client.get("/ui/help/cucm-refresh"))
+    assert "Voice Apps Administration" in words(site.client.get("/ui/help/cucm-refresh"))
 
 
 def test_every_setting_is_on_one_page():
@@ -219,7 +219,7 @@ def test_each_page_shows_its_settings_their_values_and_the_suggested_ones(site):
     assert list(page.groups) == [
         "Phone Service Information", "Screen Settings", "Dialing Settings", "Access Settings", "Directory Sync Settings",
         "Mobile and Remote Access Settings"]
-    assert page.values["Cisco PDM Address for Phones"] == "http://svc.example.test/pdm"
+    assert page.values["PDM Address for Phones"] == "http://svc.example.test/pdm"
     assert page.values["Default Screen Language"] == "French" and suggested(shown, "phones-language") == "English"
     assert waiting(shown) is None and page.toolbar == ["Save", "Set to Default"]  # nothing saved since the start
     site.store.set_settings({"phones.language": "en"}, by="dlee")
@@ -229,7 +229,7 @@ def test_each_page_shows_its_settings_their_values_and_the_suggested_ones(site):
     # The running service still has the old value: both are listed once, with the button that applies the new one.
     assert waiting(again) == [("Default Screen Language", "French", "English")]
     assert page.status == [("info", texts.READY), ("warning", settings.NOT_APPLIED)]
-    assert page.toolbar == page.bottom == ["Save", "Set to Default", "Restart Cisco PDM to Apply"]
+    assert page.toolbar == page.bottom == ["Save", "Set to Default", "Restart PDM to Apply"]
     assert 'action="https://testserver/ui/settings/restart"' in again.text
 
 
@@ -270,7 +270,7 @@ def test_only_what_changed_is_saved_and_applies_at_the_restart(site, caplog):
 
 def test_line_service_writes_per_phone_is_set_on_phone_settings(site):
     """phones.line_writes_per_day: shown after Device Name Prefixes with its default, 1 to 24 only,
-    saved, and waiting for “Restart Cisco PDM to Apply” (the running job keeps its value)."""
+    saved, and waiting for “Restart PDM to Apply” (the running job keeps its value)."""
     page = site.client.get("/ui/settings/phones")
     labels = list(read(page).values)
     assert (labels.index("Device Name Prefixes") < labels.index("Directory Sync Writes per Phone (24 Hours)")
@@ -305,7 +305,7 @@ def test_line_service_writes_per_phone_is_set_on_phone_settings(site):
 
 def test_the_directory_sync_interval_is_set_on_phone_settings(site):
     """phones.line_sync_minutes: shown after Device Name Prefixes, before the two other directory sync
-    settings, with its default, 1 to 60 only, saved, and waiting for “Restart Cisco PDM to Apply”
+    settings, with its default, 1 to 60 only, saved, and waiting for “Restart PDM to Apply”
     (the running job keeps its interval). Its help entry says the safety spacings stay."""
     page = site.client.get("/ui/settings/phones")
     labels = list(read(page).values)
@@ -337,14 +337,14 @@ def test_the_directory_sync_interval_is_set_on_phone_settings(site):
                     "two writes of a phone are at least 60 minutes apart", "a pass ends after 15 minutes",
                     "more than 24 hours old stops"):
         assert spacing in topic, spacing
-    assert "apply when Cisco PDM restarts" in words(site.client.get("/ui/help/settings-pages"))
+    assert "apply when PDM restarts" in words(site.client.get("/ui/help/settings-pages"))
     assert restart(site, "phones").status_code == 200 and site.restarts == [True]
 
 
 def test_devices_left_out_of_line_services_are_set_on_phone_settings(site):
     """phones.line_services_excluded: shown after Directory Sync Writes per Phone, empty by default,
     typed one per line or separated by commas, saved in upper case and once each, a name that is
-    not a CUCM device name refused with that name under the field, and applied by “Restart Cisco
+    not a CUCM device name refused with that name under the field, and applied by “Restart
     PDM to Apply” (the running service keeps its list)."""
     page = read(site.client.get("/ui/settings/phones"))
     labels = list(page.values)
@@ -389,7 +389,7 @@ def test_values_are_checked_as_at_start_with_a_message_under_the_field(site):
     for page, changes, message in (
         ("phones", {"general-default-region": "UK"}, "Type a known two-letter country code"),
         ("phones", {"web-phone-base-url": "server/pdm"}, "An http:// (or https://) address"),
-        ("phones", {"web-phone-base-url": ""}, texts.required("Cisco PDM Address for Phones")),
+        ("phones", {"web-phone-base-url": ""}, texts.required("PDM Address for Phones")),
         ("phones", {"phones-device-prefixes": "SEP-1"}, "in letters and digits only"),
         ("phones", {"phones-expressway-ips": "10.0.0.1, nope"}, "One IP address per line."),
         ("phones", {"phones-mra-policy": "maybe"}, "Choose one of the values offered."),
@@ -496,7 +496,7 @@ def test_forms_need_a_session_their_origin_and_their_tokens(site):
     assert site.client.post("/ui/settings/phones/save", data=data, headers=ORIGIN).status_code == 303
     resent = site.client.post("/ui/settings/phones/save", data=data, headers=ORIGIN)  # a double click
     assert resent.status_code == 303 and site.store.setting_info()["phones.language"][1] == "gbernard"
-    anonymous = TestClient(site.client.app, base_url="https://testserver", headers={"X-Cisco-Pdm-Https": "1"},
+    anonymous = TestClient(site.client.app, base_url="https://testserver", headers={"X-Voice-Pdm-Https": "1"},
                            follow_redirects=False)
     assert anonymous.get("/ui/settings/cucm").headers["location"] == LOGIN
     assert anonymous.post("/ui/settings/restart", data={}, headers=ORIGIN).headers["location"] == LOGIN
@@ -572,7 +572,7 @@ def test_nodes_wait_for_cucm_to_be_set_up(site):
     assert save(site, "cucm", **{"cucm-device-ownership": "owner"}).status_code == 303  # nothing to test
 
 
-# ----- “Restart Cisco PDM to Apply” ------------------------------------------------------
+# ----- “Restart PDM to Apply” ------------------------------------------------------
 
 
 def described(t, label):
@@ -595,10 +595,10 @@ def test_the_restart_applies_the_settings_and_keeps_the_login(site, caplog):
     response = restart(site, "phones")
     assert response.status_code == 200 and site.restarts == [True]
     text = words(response)
-    assert "Cisco PDM is restarting to apply the saved settings" in text
+    assert "PDM is restarting to apply the saved settings" in text
     assert "set-cookie" not in response.headers and "Every session is closed" not in text
     assert f'{BASE}/settings/phones' in response.text  # back to the page, once it runs again
-    assert site.client.get("/ui/n/").status_code == 200  # the login is cisco-apps'
+    assert site.client.get("/ui/n/").status_code == 200  # the login is voice-apps'
     assert any("gbernard asked for a restart" in r.getMessage() for r in caplog.records)
 
 
@@ -607,7 +607,7 @@ def test_a_restart_that_cannot_happen_here_says_how(site):
     assert save(site, "phones", **{"phones-language": "en"}).status_code == 303
     response = restart(site, "phones")
     assert response.status_code == 303 and response.headers["location"] == BASE + "/settings/phones"
-    assert "systemctl restart cisco-pdm" in status_box(site.client.get("/ui/settings/phones"))
+    assert "systemctl restart voice-pdm" in status_box(site.client.get("/ui/settings/phones"))
     assert site.client.get("/ui/n/").status_code == 200  # still logged in
 
 
@@ -628,7 +628,7 @@ def test_saved_settings_that_cannot_be_used_are_shown_before_a_save_replaces_the
     phones = read(site.client.get("/ui/settings/phones"))
     assert phones.values["Default Screen Language"] == "German" and texts.UNUSABLE_LEGEND not in phones.groups
     assert "correct them on “CUCM Refresh Settings”." in phones.status[-1][1]
-    # Cisco PDM would not start with these settings: no restart is offered, nor done.
+    # PDM would not start with these settings: no restart is offered, nor done.
     assert "Settings to Apply" not in phones.groups and settings.RESTART.word not in phones.toolbar
     assert waiting_page.press(site.client, settings.RESTART.word, headers=ORIGIN).status_code == 303 and site.restarts == []
     assert ("error", settings.RESTART_REFUSED) in read(site.client.get("/ui/settings/phones")).status
@@ -649,7 +649,7 @@ def test_saved_settings_that_cannot_be_used_are_shown_before_a_save_replaces_the
 @pytest.mark.parametrize(("key", "text", "page"), [
     ("phones.check_subscriptions", "0", "phones"), ("cucm.registration_refresh_seconds", "60.0", "cucm"),
     ("phones.language", "none of them", "phones"), ("phones.device_prefixes", "SEP", "phones")])
-def test_a_setting_that_cisco_pdm_refuses_at_its_start_is_always_replaced(site, key, text, page):
+def test_a_setting_that_pdm_refuses_at_its_start_is_always_replaced(site, key, text, page):
     with site.store._write(bump=False) as db:  # by hand: no page saves this
         db.execute("INSERT INTO setting (key, value, set_at, set_by) VALUES (?, ?, '', NULL) "
                    "ON CONFLICT (key) DO UPDATE SET value = excluded.value", (key, text))

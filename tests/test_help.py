@@ -9,11 +9,11 @@ import time
 from pathlib import Path
 
 import pytest
-from ciscoapps_client import texts
-from ciscoapps_client.reading import read
+from voiceapps_client import texts
+from voiceapps_client.reading import read
 
-from ciscopdm.config import StalwartConfig
-from ciscopdm.web import views
+from voicepdm.config import StalwartConfig
+from voicepdm.web import views
 from tests.test_web import BASE, LOGIN, login, page, web  # noqa: F401 - pytest fixture
 
 TEMPLATES = Path(views.__file__).parent / "templates"
@@ -37,7 +37,7 @@ def test_the_menus_are_cucms_system_first_help_last_with_nouns(web):  # noqa: F8
         ("System", [("Stalwart Servers", f"{BASE}/stalwart/servers"), ("CUCM Refresh Settings", f"{BASE}/settings/cucm"),
                     ("Phone Settings", f"{BASE}/settings/phones"), ("Directory Sync Jobs", f"{BASE}/line-services")]),
         # Each item opens its Find and List page; “Add New” is there. The Stalwart address books
-        # only once Cisco PDM has a Stalwart server.
+        # only once PDM has a Stalwart server.
         ("Directory", [("Line Directory", f"{BASE}/n/"), ("Additional Directory", f"{BASE}/s/")]),
         ("Help", [("Contents", f"{BASE}/help/"), ("This Page", f"{BASE}/help/shared-directories"),
                   ("About", f"{BASE}/about")]),
@@ -57,7 +57,7 @@ def test_the_header_shows_the_user_then_about_then_logout(web):  # noqa: F811
     # As CUCM's header: the logo and the title are not links; "Skip to Content" goes to the page's content.
     links = {a.text: a.attrs["href"] for a in header.all("a", href=True)}
     assert links["About"] == f"{BASE}/about" and links["Skip to Content"].startswith("#")
-    assert not [word for word in links if "Cisco" in word]
+    assert not [word for word in links if "Phone Directories" in word]
 
 
 # ----- About: the page after login --------------------------------------------------------------
@@ -85,24 +85,24 @@ def test_login_lands_on_about_as_cucms_home_page(web, monkeypatch):  # noqa: F81
     monkeypatch.setattr(views.platform, "python_version", lambda: "3.13.5")
     state.inventory = dataclasses.replace(state.inventory, loaded_at=time.time() - 150)  # read 2.5 minutes ago
     about = login(client)
-    assert client.get("/ui/").headers["location"] == f"{BASE}/about"  # Cisco PDM's own address
+    assert client.get("/ui/").headers["location"] == f"{BASE}/about"  # PDM's own address
     shown = read(about)
-    assert about.status_code == 200 and shown.tab == "Cisco Phone Directories Manager"
+    assert about.status_code == 200 and shown.tab == "Phone Directories Manager"
     # CUCM's title bar, empty; no toolbar, no Related Links, and a Status box only with a message.
     assert (shown.title, shown.toolbar, shown.bottom, shown.related, shown.status) == ("", [], [], [], [])
     parts = home(shown)
     assert parts["facts"][:3] == [
-        "Cisco Phone Directories Manager", "System version: 9.8.7",
+        "Phone Directories Manager", "System version: 9.8.7",
         "Installation: Debian GNU/Linux 13 (trixie), Python 3.13.5, server svc1"]
     assert parts["facts"][3] == "Last Successful CUCM Read: 2 minutes ago"  # CUCM's: its last backup
     assert len(parts["facts"]) == 4 and "Stalwart" not in parts["band"]  # no Stalwart server: no line
     # CUCM shows the login before this one: there is none yet.
     assert parts["login"] == "User gbernard has no earlier login to this server on record."
-    # The same two lines as on cisco-apps' login page (its preset, share/products/cisco-pdm.toml).
+    # The same two lines as on voice-apps' login page (its preset, share/products/voice-pdm.toml).
     assert parts["notice"] == [
-        "Cisco PDM gives Cisco IP phones their line directories and additional directories.",
+        "PDM gives Cisco IP phones their line directories and additional directories.",
         "Not a Cisco product. The Cisco images come from the CUCM publisher.",
-        "For information about Cisco PDM please see its Online Help."]
+        "For information about PDM please see its Online Help."]
     assert [(a.attrs["href"], a.attrs["target"]) for a in shown.root.first("main").all("a", href=True)] == [
         (f"{BASE}/help/", "HelpSystem")]
     login(client, previous_login=("2026-11-20T08:00:00+00:00", "192.0.2.7"))
@@ -145,7 +145,7 @@ def test_about_says_when_cucm_reads_keep_failing(web):  # noqa: F811
     state.inventory = None
     state.jobs["inventory"] = {"error": "timed out", "failed_at": time.time()}
     facts = home(page(client, "/ui/about"))["facts"]
-    assert facts[3] == "Last Successful CUCM Read: none yet (the reads fail: see “cisco-pdm check” and the log)"
+    assert facts[3] == "Last Successful CUCM Read: none yet (the reads fail: see “voice-pdm check” and the log)"
 
 
 def test_about_has_a_stalwart_line_only_with_stalwart_servers(web, monkeypatch):  # noqa: F811
@@ -187,12 +187,12 @@ def test_contents_lists_every_topic_by_menu_in_its_own_window(web):  # noqa: F81
     login(client)
     assert client.get("/ui/help").headers["location"] == f"{BASE}/help/"
     shown = page(client, "/ui/help/")
-    assert shown.status_code == 200 and shown.tab == "Contents - Cisco PDM Administration Online Help"
-    assert shown.root.first("h1").text == "Cisco PDM Administration Online Help"
+    assert shown.status_code == 200 and shown.tab == "Contents - PDM Administration Online Help"
+    assert shown.root.first("h1").text == "PDM Administration Online Help"
     assert shown.menus == {} and shown.root.all("script") == []  # a window of its own
     # CUCM's order: About this Guide, the overview, then one part per menu; Troubleshooting last.
     sections = [s.title for s in SECTIONS]
-    assert sections == ["About this Guide", "Cisco PDM Administration Overview", "System Menu", "Directory Menu",
+    assert sections == ["About this Guide", "PDM Administration Overview", "System Menu", "Directory Menu",
                         "Troubleshooting"]
     every = [(f"{BASE}/help/{topic.id}", topic.title) for topic in TOPICS.values()]
     for part in (shown.root.first("nav", class_="help-toc").first("ul"), shown.root.first("main")):
@@ -210,7 +210,7 @@ def test_each_topic_has_its_page_with_the_contents_on_its_left(web, topic):  # n
     login(client)
     shown = page(client, f"/ui/help/{topic}")
     assert shown.status_code == 200
-    assert shown.tab == f"{TOPICS[topic].title} - Cisco PDM Administration Online Help"
+    assert shown.tab == f"{TOPICS[topic].title} - PDM Administration Online Help"
     assert [a.attrs["href"] for a in shown.root.all("a", aria_current="page")] == [f"{BASE}/help/{topic}"]
     main = shown.root.first("main", class_="help-topic")
     assert [h.text for h in main.all("h2")] == [TOPICS[topic].title]
@@ -219,8 +219,8 @@ def test_each_topic_has_its_page_with_the_contents_on_its_left(web, topic):  # n
         if not linked:  # in this topic
             assert anchor in anchors, (topic, anchor)
             continue
-        ours, theirs = linked.removeprefix(f"{BASE}/help/"), linked.removeprefix("https://testserver/cisco-apps/help/")
-        # A topic links only to topics that exist, and to those of cisco-apps' help.
+        ours, theirs = linked.removeprefix(f"{BASE}/help/"), linked.removeprefix("https://testserver/voice-apps/help/")
+        # A topic links only to topics that exist, and to those of voice-apps' help.
         assert ours in TOPICS or theirs in ("login", "administrators", "cucm-settings"), (topic, linked)
 
 
@@ -251,9 +251,9 @@ def test_the_descriptions_of_the_fields_are_in_the_help(web):  # noqa: F811
 @pytest.mark.parametrize("path", [
     "/ui/help/nope", "/ui/help/en", "/ui/help/..%2Fabout.html", "/ui/help/about.html", "/ui/help/%2E%2E",
     "/ui/help/en%2Fabout", "/ui/help/en/about", "/ui/help/en/login", "/ui/help/ABOUT",
-    # templates outside help/ (the library's pages, Cisco PDM's own) and cisco-apps' topics are never topics
+    # templates outside help/ (the library's pages, PDM's own) and voice-apps' topics are never topics
     "/ui/help/help", "/ui/help/page", "/ui/help/directory", "/ui/help/source", "/ui/help/administrators",
-    "/ui/help/ciscoapps%2Fpage", "/ui/help/..%2Fsource", "/ui/help/help%2Fabout", "/ui/help/%2E%2E%2Flogin",
+    "/ui/help/voiceapps%2Fpage", "/ui/help/..%2Fsource", "/ui/help/help%2Fabout", "/ui/help/%2E%2E%2Flogin",
 ])
 def test_an_unknown_topic_is_404_never_a_file(web, path):  # noqa: F811
     client, *_ = web
@@ -268,7 +268,7 @@ def test_an_unknown_topic_is_404_never_a_file(web, path):  # noqa: F811
 
 # GET routes that are not pages with the menu bar.
 NOT_PAGES = {"/ui", "/ui/", "/ui/n", "/ui/s", "/ui/stalwart/servers/", "/ui/go", "/ui/login", "/ui/session",
-             "/ui/static/cisco-pdm.css", "/ui/static/ciscoapps.css", "/ui/static/ciscoapps.js",
+             "/ui/static/voice-pdm.css", "/ui/static/voiceapps.css", "/ui/static/voiceapps.js",
              "/ui/static/idle.js", "/ui/help", "/ui/help/", "/ui/help/{topic}"}
 # GET pages that show what their query names: a job's page (System > Directory Sync Jobs) by its Job Id.
 QUERIES = {"/ui/line-services/job": "?id=1"}
@@ -278,7 +278,7 @@ def test_every_page_opens_its_own_help_topic(web, monkeypatch):  # noqa: F811
     client, state, _, admin = web
     shared = state.store.add_shared("Fournisseurs")
     source = state.store.add_source("+33140000101", "manual", "Accueil", contacts=[])
-    state.store.add_stalwart_server(StalwartConfig("lab", "https://mail.example.test", "cisco-pdm@example.test"),
+    state.store.add_stalwart_server(StalwartConfig("lab", "https://mail.example.test", "voice-pdm@example.test"),
                                     "app_" + "a" * 36)
     params = {"digits": "33140000101", "sid": shared, "source_id": str(source), "name": "lab"}
     login(client)

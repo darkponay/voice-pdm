@@ -7,16 +7,16 @@ import pytest
 from defusedxml import ElementTree as ET
 from starlette.testclient import TestClient
 
-from ciscopdm import config
-from ciscopdm.cli import longest_phone_url
-from ciscopdm.contacts import Contact
-from ciscopdm.cucm.registrations import Verdict
-from ciscopdm.phone import xml
-from ciscopdm.phone.index import build_index
-from ciscopdm.phone.texts import TEXTS
-from ciscopdm.phone.views import EXPIRED
-from ciscopdm.server import State, create_app
-from ciscopdm.store import Store
+from voicepdm import config
+from voicepdm.cli import longest_phone_url
+from voicepdm.contacts import Contact
+from voicepdm.cucm.registrations import Verdict
+from voicepdm.phone import xml
+from voicepdm.phone.index import build_index
+from voicepdm.phone.texts import TEXTS
+from voicepdm.phone.views import EXPIRED
+from voicepdm.server import State, create_app
+from voicepdm.store import Store
 from tests.conftest import SHARED
 from tests.test_access import INV
 from tests.test_cli import EXAMPLE_SETTINGS
@@ -63,10 +63,10 @@ def make_state(tmp_path, socket=False, **more):
     Language, French here, so that the tests written before keep checking today's French
     screens (tests/test_phone_language.py tries the User Locales)."""
     cfg = config.load(EXAMPLE, EXAMPLE_SETTINGS)
-    cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, listen_socket="/run/cisco-pdm/http.sock" if socket else ""),
+    cfg = dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, listen_socket="/run/voice-pdm/http.sock" if socket else ""),
                               phones=dataclasses.replace(cfg.phones, language="fr"))
     store = Store(tmp_path / "db")
-    store.keep_shared_settings(SHARED.dump())  # as cisco-apps gave them last time
+    store.keep_shared_settings(SHARED.dump())  # as voice-apps gave them last time
     s = State(cfg, store=store, registrations=FakeRegistrations(), **more)
     s.inventory = INV
     s.registrations_loaded = True
@@ -311,7 +311,7 @@ def test_a_line_directory_emptied_while_its_phone_shows_it_opens_empty_not_refus
 
 
 def test_what_a_phone_says_about_itself_is_logged_once(state, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     client = TestClient(create_app(state, run_jobs=False), client=("127.0.0.1", 5000))
     headers = {"X-Forwarded-For": "10.1.1.1", "x-CiscoIPPhoneModelName": "CP-7925G", "Accept-Charset": "iso-8859-1"}
     for _ in range(3):
@@ -321,7 +321,7 @@ def test_what_a_phone_says_about_itself_is_logged_once(state, caplog):
                     "user-agent='testclient'; its screens: fr (no CUCM User Locale known: Default Screen Language)"]
 
 
-def test_a_line_cisco_pdm_has_no_directory_for_opens_empty_under_its_number(state):
+def test_a_line_pdm_has_no_directory_for_opens_empty_under_its_number(state):
     """Every line's number gets its own CUCM service (cucm/lineservices.py), directory or not."""
     state.registrations.allowed.add(("SEP000000000005", "10.1.1.5"))
     assert "+33140000999" not in state.index.labels
@@ -377,7 +377,7 @@ PROFILES = [profile_row("UDP_A", "2102", "+331400001XX"), profile_row("UDP_B", "
 
 
 def logins(state, found, ago=0.0):
-    """Logins Cisco PDM read again `ago` seconds ago (after the inventory)."""
+    """Logins PDM read again `ago` seconds ago (after the inventory)."""
     import time
 
     state._em_logins, state._em_logins_at = dict(found), time.time() - ago
@@ -454,7 +454,7 @@ def test_any_number_the_phone_lacks_is_answered_the_same_way(state):
 def test_the_gate_reads_at_most_every_few_seconds_and_asks_to_try_again_meanwhile(state):
     import time
 
-    from ciscopdm import server
+    from voicepdm import server
 
     em_inventory(state, read_ago=120)
     state.axl = EmAxl()  # nobody logged in
@@ -469,7 +469,7 @@ def test_the_gate_reads_at_most_every_few_seconds_and_asks_to_try_again_meanwhil
     # The last read failed: CUCM is unreachable, said as such.
     state._em_read_failed = True
     down = get(state, "/phone/dir?name=SEP000000000001&d=33140000102")
-    assert down.find("Text").text == "Cisco PDM ne peut pas joindre CUCM. Réessayez plus tard."
+    assert down.find("Text").text == "PDM ne peut pas joindre CUCM. Réessayez plus tard."
 
 
 def test_a_logout_after_a_login_the_gate_read_gives_the_phone_its_own_lines_back(state):
@@ -488,7 +488,7 @@ def test_a_logout_after_a_login_the_gate_read_gives_the_phone_its_own_lines_back
 
 
 def test_a_logout_after_a_login_the_gate_read_is_followed_for_the_profiles_line_too(state):
-    """After the logout the phone asks for the profile's line first: the logins Cisco PDM read
+    """After the logout the phone asks for the profile's line first: the logins PDM read
     since the inventory disagree with it, so they are read again before they open it."""
     em_inventory(state, read_ago=120)
     state.axl = EmAxl([("SEP000000000001", "UDP_A")])
@@ -555,7 +555,7 @@ def test_after_a_backward_step_of_the_wall_clock_a_login_read_since_is_followed(
 def test_a_slow_read_of_the_logins_is_fresh_when_it_lands(state, monkeypatch):
     import asyncio
 
-    from ciscopdm import server
+    from voicepdm import server
 
     class Slow(EmAxl):
         async def sql_all(self, query, page_size=2000, *, key=None):

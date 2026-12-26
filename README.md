@@ -1,6 +1,6 @@
-# Cisco PDM
+# PDM
 
-**Cisco Phone Directories Manager**: Cisco PDM gives Cisco IP phones their line directories and additional directories.
+**Phone Directories Manager**: PDM gives Cisco IP phones their line directories and additional directories.
 
 Not a Cisco product.
 
@@ -10,8 +10,8 @@ A Cisco IP phone has a **Contacts** or **Directories** button. With Cisco Unifie
 it shows the call history and CUCM's own directories. It has nothing for the customers of one office, the suppliers, or
 the contacts that a team keeps in a file.
 
-Cisco PDM adds these directories to the phones. It is for the administrator of CUCM, who fills them on web pages that
-look and work like CUCM's own.
+PDM adds these directories to the phones. It is for the administrator of CUCM, who fills them on web pages that look and
+work like CUCM's own.
 
 ## What it does
 
@@ -24,9 +24,9 @@ look and work like CUCM's own.
 - **What comes from CUCM or Stalwart stays up to date** by itself, every 10 minutes.
 - **On the phone**: search by name or number, dial, or change the number before dialing. The screens are in the phone's
   own language: English, French, German or Spanish.
-- **Cisco PDM does the work in CUCM.** It makes the IP Phone Services and subscribes the phones to the ones of their
-  lines, when you start it. It stops itself at the first surprise.
-- **Only the right phone opens a directory.** Cisco PDM checks each request against CUCM's registrations.
+- **PDM does the work in CUCM.** It makes the IP Phone Services and subscribes the phones to the ones of their lines,
+  when you start it. It stops itself at the first surprise.
+- **Only the right phone opens a directory.** PDM checks each request against CUCM's registrations.
 
 ## What it does not do
 
@@ -41,11 +41,11 @@ look and work like CUCM's own.
 
 ```
                   phone ── HTTP ───┐
-administrator's browser ── HTTPS ── Apache ── Cisco PDM ── Cisco Apps (login, CUCM's settings)
-                                                  │
-                                                  ├── AXL, RisPort70 ── CUCM publisher
-                                                  │    (phones, lines, users, registrations, IP Phone Services)
-                                                  └── JMAP ── Stalwart mail servers, if any (shared address books)
+administrator's browser ── HTTPS ── Apache ── PDM ── Voice Apps (login, CUCM's settings)
+                                               │
+                                               ├── AXL, RisPort70 ── CUCM publisher
+                                               │    (phones, lines, users, registrations, IP Phone Services)
+                                               └── JMAP ── Stalwart mail servers, if any (shared address books)
 ```
 
 - Each directory is an IP Phone Service in CUCM. The phone's button lists the services that the phone is subscribed to.
@@ -54,7 +54,7 @@ administrator's browser ── HTTPS ── Apache ── Cisco PDM ── Cisco
   written. Nothing is written until an administrator starts it.
 - The directories, the sources and the settings are in one database on the server.
 
-It is installed by [Cisco Apps](https://github.com/darkponay/cisco-apps), next to the other applications of the same
+It is installed by [Voice Apps](https://github.com/darkponay/voice-apps), next to the other applications of the same
 server, and shares their login page and their menu.
 
 ## Documentation
@@ -72,5 +72,5 @@ The pages have their own help: **Help > Contents**, and **Help > This Page**.
 
 ## Status
 
-> Cisco PDM 0.3.0. The directory sync was tried on a real CUCM, and the address books on a real Stalwart server. See
+> PDM 0.3.0. The directory sync was tried on a real CUCM, and the address books on a real Stalwart server. See
 > [what was not tested](docs/develop.md#not-tested).

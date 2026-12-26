@@ -14,19 +14,19 @@ from pathlib import Path
 import jinja2
 from jinja2 import nodes
 
-from ciscopdm.plural import plural
-from ciscopdm.store import MIGRATIONS, Store
+from voicepdm.plural import plural
+from voicepdm.store import MIGRATIONS, Store
 from tests.test_store import replay
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "ciscopdm"
+SRC = Path(__file__).resolve().parents[1] / "src" / "voicepdm"
 TEMPLATES = SRC / "web" / "templates"
 # What the translation layer marked texts with, in the code and the templates.
 MARKERS = {"_", "N_", "gettext", "ngettext", "npgettext", "pgettext", "page_language"}
 
 
 def test_the_translation_layer_is_gone():
-    assert importlib.util.find_spec("ciscopdm.locale") is None  # the catalogs
-    assert importlib.util.find_spec("ciscopdm.i18n") is None
+    assert importlib.util.find_spec("voicepdm.locale") is None  # the catalogs
+    assert importlib.util.find_spec("voicepdm.i18n") is None
     assert not (SRC / "locale").exists() and not (SRC / "i18n.py").exists()
 
 
@@ -85,14 +85,14 @@ STORED_BEFORE = [
      "CUCM could not be read (timeout): the previous entries are kept."),
     (stored_before("{n} card without a name or a usable number was skipped.", n=1),
      "1 card without a name or a usable number was skipped."),
-    (stored_before("This address book is shared with more rights than reading ({reason}): Cisco PDM does not "
+    (stored_before("This address book is shared with more rights than reading ({reason}): PDM does not "
                    "read it. Ask its owner to share it read-only. The previous entries are kept.",
                    reason=["write", "share"]),  # the rights in words: a list
-     "This address book is shared with more rights than reading (write, share): Cisco PDM does not read it. "
+     "This address book is shared with more rights than reading (write, share): PDM does not read it. "
      "Ask its owner to share it read-only. The previous entries are kept."),
-    (stored_before("This address book is no longer shared with Cisco PDM (or was deleted in Stalwart): its "
+    (stored_before("This address book is no longer shared with PDM (or was deleted in Stalwart): its "
                    "entries were deleted. Delete the source, or ask its owner to share it again."),
-     "This address book is no longer shared with Cisco PDM (or was deleted in Stalwart): its entries were "
+     "This address book is no longer shared with PDM (or was deleted in Stalwart): its entries were "
      "deleted. Delete the source, or ask its owner to share it again."),
     (json.dumps({"m": "No entries."}), "No entries."),  # without values
     ("3 lines of the file were skipped.", "3 lines of the file were skipped."),  # a sentence: as it is
@@ -129,7 +129,7 @@ def schema_13(path, messages):
 def test_migration_14_rewrites_the_messages_stored_before_into_their_english_sentences(tmp_path):
     """An existing database kept the messages its jobs stored as JSON: migration 14 rewrites them
     into their sentences, once, for every reader (the pages, the command line)."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     ids, version = schema_13(path, [message for message, _ in STORED_BEFORE])
     expected = [sentence for _, sentence in STORED_BEFORE]
     store = Store(path)
@@ -146,7 +146,7 @@ def test_migration_14_rewrites_the_messages_stored_before_into_their_english_sen
 
 def test_a_message_is_never_decoded_when_read(tmp_path):
     """Since migration 14, a message reads as it was stored, even one that looks like the old JSON."""
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         key = store.add_shared("Urgences")
         sid = store.add_source(key, "manual", "Contacts", contacts=[])

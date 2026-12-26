@@ -7,12 +7,12 @@ import logging
 import httpx
 import pytest
 
-from ciscopdm import config
-from ciscopdm.cli import cucm_clients
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.axl import AxlClient
-from ciscopdm.cucm.risport import RisClient
-from ciscopdm.secrets import SecretRefused
+from voicepdm import config
+from voicepdm.cli import cucm_clients
+from voicepdm.cucm import soap
+from voicepdm.cucm.axl import AxlClient
+from voicepdm.cucm.risport import RisClient
+from voicepdm.secrets import SecretRefused
 from tests.conftest import SHARED
 from tests.test_cli import EXAMPLE_SETTINGS
 from tests.test_phone import EXAMPLE, make_state
@@ -137,7 +137,7 @@ def _axl(handler, clock):
 
 
 def test_a_refused_api_password_is_tried_again_once_after_the_pause():
-    """Cisco PDM adds at most one failure per 35 minutes: CUCM (5 in 30 min) never locks the account."""
+    """PDM adds at most one failure per 35 minutes: CUCM (5 in 30 min) never locks the account."""
     clock = [1000.0]
     answers = [401, 401, 200]
     calls = []
@@ -236,7 +236,7 @@ def test_a_403_after_a_refusal_means_cucm_accepts_the_password_again(caplog):
         finally:
             await axl.aclose()
 
-    caplog.set_level(logging.INFO, logger="ciscopdm.cucm.soap")
+    caplog.set_level(logging.INFO, logger="voicepdm.cucm.soap")
     asyncio.run(go())
     logged = [r.getMessage() for r in caplog.records]
     assert any("nothing is sent before" in m for m in logged)  # the refusal, with the next try

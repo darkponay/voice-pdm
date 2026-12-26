@@ -1,6 +1,6 @@
-# Reference of Cisco PDM
+# Reference of PDM
 
-Where everything is, and how Cisco PDM behaves exactly. To do something: [Use](use.md). When something is wrong:
+Where everything is, and how PDM behaves exactly. To do something: [Use](use.md). When something is wrong:
 [Troubleshoot](troubleshoot.md).
 
 ## Settings
@@ -11,30 +11,30 @@ Every setting is on a page, and kept in the database:
 |---|---|
 | "System > CUCM Refresh Settings" | `cucm.inventory_refresh_seconds`, `cucm.registration_refresh_seconds`, `cucm.registration_max_age_seconds`, `cucm.risport_nodes`, `cucm.device_ownership` |
 | "System > Phone Settings" | `web.phone_base_url`, `general.default_region`, `phones.language`, `phones.dial_format`, `phones.outside_prefix`, `phones.check_subscriptions`, `phones.device_prefixes`, `phones.line_sync_minutes` (the directory sync job's interval), `phones.line_writes_per_day` (the directory sync job's writes per phone), `phones.line_services_excluded` (the devices the directory sync never writes), `phones.mra_policy`, `phones.expressway_ips` |
-| "System > Stalwart Servers" | the Stalwart servers, and Cisco PDM's app password on each |
+| "System > Stalwart Servers" | the Stalwart servers, and PDM's app password on each |
 
-`cisco-pdm settings` lists each setting of the two first pages with its value, and says where it comes from: the
+`voice-pdm settings` lists each setting of the two first pages with its value, and says where it comes from: the
 database (set on the page) or the default. How to change one: [Use](use.md#change-a-setting).
 
 ### CUCM Refresh Settings
 
 | Field | Setting | Default | Values |
 |---|---|---|---|
-| Phone and Line Refresh (seconds) | `cucm.inventory_refresh_seconds` | 600 | 60 or more: how often Cisco PDM reads the phones, lines and users (AXL) |
+| Phone and Line Refresh (seconds) | `cucm.inventory_refresh_seconds` | 600 | 60 or more: how often PDM reads the phones, lines and users (AXL) |
 | Registration Refresh (seconds) | `cucm.registration_refresh_seconds` | 60 | 30 or more: how often it reads each phone's IP address (RisPort70) |
 | Registration Validity (seconds) | `cucm.registration_max_age_seconds` | 3600 | 60 or more, and at least twice the refresh: how long the last addresses read are used when RisPort70 no longer answers |
 | RisPort70 Nodes | `cucm.risport_nodes` | empty: the publisher, which answers for the whole cluster | servers of this cluster, one per line, tried in order |
 | A User's Phones | `cucm.device_ownership` | Either one | the phones owned (Owner User ID), controlled (Controlled Devices), or either: the Users column of the lists |
 
 New RisPort70 nodes are tested before they are saved. They must be servers of this CUCM cluster, as they get the
-account's password. If their certificates are self-signed, add them first in "CUCM Certificate" on Cisco Apps
+account's password. If their certificates are self-signed, add them first in "CUCM Certificate" on Voice Apps
 Administration, **System > CUCM Settings**. Another CUCM publisher set there empties this field.
 
 ### Phone Settings
 
 | Field | Setting | Default | Values |
 |---|---|---|---|
-| Cisco PDM Address for Phones | `web.phone_base_url` | `http://svc.example.net/pdm`, for this host | the start of every Service URL in CUCM. The phones must resolve that name |
+| PDM Address for Phones | `web.phone_base_url` | `http://svc.example.net/pdm`, for this host | the start of every Service URL in CUCM. The phones must resolve that name |
 | Country of National Numbers | `general.default_region` | FR | a two-letter code: the country of the numbers written without a country code |
 | Default Screen Language | `phones.language` | English | English, French, German, Spanish: see [the phones' languages](#phone-languages) |
 | Dial Format | `phones.dial_format` | `+33123456789` | dial `+33…`, or the outside prefix then the national number |
@@ -55,44 +55,44 @@ A list holds 50 values at most.
 |---|---|
 | Name | 1 to 32 characters among a-z, 0-9 and "-", starting with a letter or a digit. It cannot be changed |
 | Address | `https://server` or `https://server:port`, without a path |
-| Cisco PDM Account | Cisco PDM's own account on this server, without a space, ":" or "%". One account serves one server |
+| PDM Account | PDM's own account on this server, without a space, ":" or "%". One account serves one server |
 | App Password | "app_" and 36 lower-case letters and digits |
 | Refresh Interval (minutes) | 1 to 1440, 10 by default |
 
-### Settings that are Cisco Apps'
+### Settings that are Voice Apps'
 
-The connection to CUCM, the administrators and the time zone are set once for every application, on Cisco Apps
-Administration. Cisco PDM keeps the last ones it was given, the CUCM account's password included, so that the phones
-work while Cisco Apps does not run.
+The connection to CUCM, the administrators and the time zone are set once for every application, on Voice Apps
+Administration. PDM keeps the last ones it was given, the CUCM account's password included, so that the phones work
+while Voice Apps does not run.
 
 ## Configuration file
 
-`/etc/cisco-pdm/config.toml` holds only what Cisco PDM needs before its database and its pages exist. The installer
-writes it once, from `config.example.toml`, and never changes it afterwards. No password is in it. After a change by
-hand: `systemctl restart cisco-pdm`.
+`/etc/voice-pdm/config.toml` holds only what PDM needs before its database and its pages exist. The installer writes it
+once, from `config.example.toml`, and never changes it afterwards. No password is in it. After a change by hand:
+`systemctl restart voice-pdm`.
 
 | Setting | As installed | What it is |
 |---|---|---|
-| `database.path` | `/var/lib/cisco-pdm/cisco-pdm.db` | the database, an absolute path |
-| `web.listen_socket` | `/run/cisco-pdm/http.sock` | the Unix socket where Apache reaches the service |
+| `database.path` | `/var/lib/voice-pdm/voice-pdm.db` | the database, an absolute path |
+| `web.listen_socket` | `/run/voice-pdm/http.sock` | the Unix socket where Apache reaches the service |
 | `web.listen_host` | `127.0.0.1` | the TCP address, used only when `web.listen_socket` is empty |
 | `web.listen_port` | `8085` | the TCP port, in the same case |
 | `web.trusted_proxies` | `127.0.0.1`, `::1` | over TCP only: the addresses Apache connects from. The pages refuse any other address, and only these may say the address of a phone (`X-Forwarded-For`) |
 | `web.admin_base_url` | `https://svc.example.net/pdm` | the address of the pages, with the name of your server. The origin of every form is checked against it. Empty: no pages |
 
-- An unknown or misspelled setting is an error, never ignored: the service does not start, and `cisco-pdm check` says
+- An unknown or misspelled setting is an error, never ignored: the service does not start, and `voice-pdm check` says
   why.
-- A setting of the pages, or of Cisco Apps, written in this file is ignored: `cisco-pdm check` and `cisco-pdm settings`
+- A setting of the pages, or of Voice Apps, written in this file is ignored: `voice-pdm check` and `voice-pdm settings`
   name it.
-- **Another name for the server**: only when Cisco Apps was installed again under this name (`cisco-apps-update --host`
-  prints it). Change it in `web.admin_base_url`, then install Cisco PDM again, with the same link: its Apache files are
+- **Another name for the server**: only when Voice Apps was installed again under this name (`voice-apps-update --host`
+  prints it). Change it in `web.admin_base_url`, then install PDM again, with the same link: its Apache files are
   written for this name. Only the name may change: Apache serves the pages at `/pdm/`.
-- **Another folder for the database**: it must belong to the user `cisco-pdm`. The service may only write in
-  `/var/lib/cisco-pdm`: allow the other folder with `systemctl edit cisco-pdm`, and the lines `[Service]` and
+- **Another folder for the database**: it must belong to the user `voice-pdm`. The service may only write in
+  `/var/lib/voice-pdm`: allow the other folder with `systemctl edit voice-pdm`, and the lines `[Service]` and
   `ReadWritePaths=/the/folder`.
-- **Leave `web.listen_socket` as it is**: Cisco PDM's two Apache files name this socket, and each upgrade writes these
-  files again.
-- `CISCO_PDM_CONFIG` in the environment, or `-c FILE`, names another file for a command.
+- **Leave `web.listen_socket` as it is**: PDM's two Apache files name this socket, and each upgrade writes these files
+  again.
+- `VOICE_PDM_CONFIG` in the environment, or `-c FILE`, names another file for a command.
 
 ## Which phone may open what
 
@@ -102,14 +102,14 @@ A phone request passes these checks, in this order:
    refused: their IP address does not identify anyone.
 2. **The address.** The request must come from the IP address with which CUCM shows this phone registered, and no other
    registered phone may use that address. Requests through Expressway (MRA) are refused, unless **Phones Through MRA**
-   says otherwise. Do not add Cisco PDM's addresses (`/pdm/phone/`) to the Expressway HTTP allow list.
+   says otherwise. Do not add PDM's addresses (`/pdm/phone/`) to the Expressway HTTP allow list.
 3. **The directory.**
    - A line directory opens on a phone that uses the line now. During an Extension Mobility login, the lines are the
      device profile's. It opens with contacts or not.
    - An additional directory opens where CUCM shows its service: this is the subscription check.
 
-Cisco PDM reads the registrations every **Registration Refresh**. When a phone would be refused, it asks CUCM again
-about that phone, at most once in 10 seconds, and once a minute for one address.
+PDM reads the registrations every **Registration Refresh**. When a phone would be refused, it asks CUCM again about that
+phone, at most once in 10 seconds, and once a minute for one address.
 
 **The subscription check** (**Check Subscriptions**: True). An additional directory opens on a phone when CUCM has one
 of these:
@@ -117,11 +117,11 @@ of these:
 - an enabled service that opens it, with Enterprise Subscription;
 - a subscription of the phone to an enabled service, whose own copy of the URL opens it.
 
-During an Extension Mobility login, the user's device profile counts, not the phone. Cisco PDM reads the services and
-the subscriptions every **Phone and Line Refresh**, when an administrator clicks **Refresh** on the directory's page,
-and at once when a phone is refused (at most once a minute; the phone waits 5 seconds at most). Before the first read,
-the phone is told that the service is starting. When CUCM has not been read for **Registration Validity**, the phone
-gets "Service unavailable". Line directories are not concerned.
+During an Extension Mobility login, the user's device profile counts, not the phone. PDM reads the services and the
+subscriptions every **Phone and Line Refresh**, when an administrator clicks **Refresh** on the directory's page, and at
+once when a phone is refused (at most once a minute; the phone waits 5 seconds at most). Before the first read, the
+phone is told that the service is starting. When CUCM has not been read for **Registration Validity**, the phone gets
+"Service unavailable". Line directories are not concerned.
 
 With **Check Subscriptions** set to False, any registered desk phone that asks for an additional directory's URL gets
 it.
@@ -159,8 +159,8 @@ all the 7900 phones show.
 
 ## Phone languages
 
-Cisco PDM's phone screens are in English, French, German or Spanish. Each phone gets the language of its User Locale in
-CUCM. Cisco PDM reads it from CUCM's database with the phones and lines, and takes the first of these that is set:
+PDM's phone screens are in English, French, German or Spanish. Each phone gets the language of its User Locale in CUCM.
+PDM reads it from CUCM's database with the phones and lines, and takes the first of these that is set:
 
 1. during an Extension Mobility login: the logged-in end user's User Locale, else the device profile's, else 3 to 5;
 2. logged out, when Extension Mobility is enabled on the phone and its Log Out Profile is a user device profile: that
@@ -174,11 +174,11 @@ A locale that is not installed on the cluster is skipped. The language is the lo
 used before CUCM's first read. A phone that CUCM does not have is refused in the language of Default User Locale. The
 language that a phone names in its requests (Accept-Language) never decides.
 
-`cisco-pdm phone SEP00AA00000001` says which language a phone's screens use, and why; so does the log, once per phone
-("phone SEP... says: ...; its screens: ..."). `cisco-pdm check` lists the User Locales installed on the cluster.
+`voice-pdm phone SEP00AA00000001` says which language a phone's screens use, and why; so does the log, once per phone
+("phone SEP... says: ...; its screens: ..."). `voice-pdm check` lists the User Locales installed on the cluster.
 
 A change in CUCM shows on the phones after the next **Phone and Line Refresh**. When CUCM refuses one of these queries,
-the phones and lines are still read; `cisco-pdm check` and `cisco-pdm report` say so, and the phones follow Default User
+the phones and lines are still read; `voice-pdm check` and `voice-pdm report` say so, and the phones follow Default User
 Locale, else the Default Screen Language.
 
 The name of a CUCM service exists in one language only: every phone lists a directory by the same name.
@@ -253,7 +253,7 @@ Numbers that cannot be used, and users without a number, are left out and counte
 `/health` answers on the server only:
 
 ```bash
-curl --unix-socket /run/cisco-pdm/http.sock http://localhost/health
+curl --unix-socket /run/voice-pdm/http.sock http://localhost/health
 ```
 
 It answers 200 when `"ready"` is true, else 503.
@@ -261,10 +261,10 @@ It answers 200 when `"ready"` is true, else 503.
 | Key | What it says |
 |---|---|
 | `ready` | CUCM and the directories were read, and no CUCM read is paused: the phones can be served |
-| `cucm` | "set up", or "not set up yet in cisco-apps" |
-| `login (cisco-apps)` | "answers", "does not answer" or "not asked yet"; it never changes `ready` |
+| `cucm` | "set up", or "not set up yet in voice-apps" |
+| `login (voice-apps)` | "answers", "does not answer" or "not asked yet"; it never changes `ready` |
 | `stopped (password refused, restart needed)`, `paused (CUCM refused the password, retried every 35 minutes)` | the CUCM reads that wait |
-| `paused (Stalwart refused Cisco PDM's login, retried once an hour)` | the Stalwart servers that wait; they never change `ready` |
+| `paused (Stalwart refused PDM's login, retried once an hour)` | the Stalwart servers that wait; they never change `ready` |
 | `registrations_age` | seconds since the registrations were read |
 | `phones`, `directories`, `published_directories` | how many |
 | `jobs (seconds ago)` | each periodic read: when it last worked, its last error |
@@ -280,35 +280,35 @@ How soon a change is seen:
 | CUCM Lines and CUCM Users sources | at the same time, or with **Read CUCM Again**, once a minute at most |
 | A Stalwart address book | at the server's **Refresh Interval**, or with **Read Stalwart Again**, once a minute at most |
 | A read that failed | tried again after 30 seconds |
-| CUCM's password or certificate, on Cisco Apps Administration | within 30 seconds |
-| Another CUCM publisher, on Cisco Apps Administration | Cisco PDM restarts by itself, and stops the directory sync job |
+| CUCM's password or certificate, on Voice Apps Administration | within 30 seconds |
+| Another CUCM publisher, on Voice Apps Administration | PDM restarts by itself, and stops the directory sync job |
 
 ## Files and folders
 
 | Path | What it is |
 |---|---|
-| `/opt/cisco-pdm/src` | the code, owned by root |
-| `/opt/cisco-pdm/venv` | its Python environment |
-| `/usr/local/bin/cisco-pdm` | the command, a link into this environment |
-| `/etc/cisco-pdm/config.toml` | the [configuration file](#configuration-file): root writes it, the group `cisco-pdm` reads it (mode 640) |
-| `/var/lib/cisco-pdm/` | the folder of the database, for the user `cisco-pdm` only (mode 700) |
-| `/var/lib/cisco-pdm/cisco-pdm.db`, `-wal`, `-shm` | the database: the settings, the directories, the passwords, the state of the directory sync (mode 600) |
-| `/var/lib/cisco-pdm/line-services-runs/` | the directory sync's [run files](directory-sync.md#run-files) |
-| `/var/lib/cisco-pdm/line-services.lock` | the lock of the directory sync's writers |
-| `/var/lib/cisco-pdm/stalwart-pause.json` | the refusals of Stalwart servers, shared by the service and the commands |
-| `/run/cisco-pdm/http.sock` | the socket where Apache reaches the service |
-| `/run/cisco-apps.d/cisco-pdm/apps.sock` | the socket where Cisco PDM asks Cisco Apps who is logged in |
-| `/etc/systemd/system/cisco-pdm.service` | the service. `cisco-pdm.service.old`: the one it replaced |
-| `/etc/cisco-apps.d/cisco-pdm.toml` | the product file: Cisco Apps reads it for the login and the **Navigation** menu |
-| `/etc/apache2/svc.d/cisco-pdm.conf` | Apache, port 80: the phones |
-| `/etc/apache2/svc-ssl.d/cisco-pdm-ssl.conf` | Apache, port 443: the pages |
-| `/var/backups/cisco-apps/cisco-pdm/` | Cisco Apps' copy of the previous version and of its database |
+| `/opt/voice-pdm/src` | the code, owned by root |
+| `/opt/voice-pdm/venv` | its Python environment |
+| `/usr/local/bin/voice-pdm` | the command, a link into this environment |
+| `/etc/voice-pdm/config.toml` | the [configuration file](#configuration-file): root writes it, the group `voice-pdm` reads it (mode 640) |
+| `/var/lib/voice-pdm/` | the folder of the database, for the user `voice-pdm` only (mode 700) |
+| `/var/lib/voice-pdm/voice-pdm.db`, `-wal`, `-shm` | the database: the settings, the directories, the passwords, the state of the directory sync (mode 600) |
+| `/var/lib/voice-pdm/line-services-runs/` | the directory sync's [run files](directory-sync.md#run-files) |
+| `/var/lib/voice-pdm/line-services.lock` | the lock of the directory sync's writers |
+| `/var/lib/voice-pdm/stalwart-pause.json` | the refusals of Stalwart servers, shared by the service and the commands |
+| `/run/voice-pdm/http.sock` | the socket where Apache reaches the service |
+| `/run/voice-apps.d/voice-pdm/apps.sock` | the socket where PDM asks Voice Apps who is logged in |
+| `/etc/systemd/system/voice-pdm.service` | the service. `voice-pdm.service.old`: the one it replaced |
+| `/etc/voice-apps.d/voice-pdm.toml` | the product file: Voice Apps reads it for the login and the **Navigation** menu |
+| `/etc/apache2/svc.d/voice-pdm.conf` | Apache, port 80: the phones |
+| `/etc/apache2/svc-ssl.d/voice-pdm-ssl.conf` | Apache, port 443: the pages |
+| `/var/backups/voice-apps/voice-pdm/` | Voice Apps' copy of the previous version and of its database |
 
-`svc` is the first part of the server's name: `cisco-apps-update --site` prints it. A file of Apache or a product file
+`svc` is the first part of the server's name: `voice-apps-update --site` prints it. A file of Apache or a product file
 that the installer replaced is kept next to it, as `.bak`. The files beside the database follow `database.path`.
 
-**To copy the database yourself**, as root: `systemctl stop cisco-pdm` (the phones have no directory meanwhile),
-`cp -a /var/lib/cisco-pdm /root/cisco-pdm.saved`, then `systemctl start cisco-pdm`. Keep the copy as private as the
+**To copy the database yourself**, as root: `systemctl stop voice-pdm` (the phones have no directory meanwhile),
+`cp -a /var/lib/voice-pdm /root/voice-pdm.saved`, then `systemctl start voice-pdm`. Keep the copy as private as the
 original.
 
 ## Network
@@ -317,7 +317,7 @@ original.
 |---|---|---|---|
 | the administrators' browsers | this server | TCP 443 | the pages (TCP 80 only sends to 443) |
 | the phones | this server | TCP 80 | `http://svc.example.net/pdm/phone/`: the directories |
-| this server | the CUCM publisher | TCP 8443 | AXL and RisPort70, with the account set on Cisco Apps Administration |
+| this server | the CUCM publisher | TCP 8443 | AXL and RisPort70, with the account set on Voice Apps Administration |
 | this server | the RisPort70 nodes, if any are set | TCP 8443 | RisPort70 |
 | this server | the Stalwart servers, if any are set | TCP 443, or the address's own port | the shared address books (JMAP) |
 | this server | GitHub and PyPI | TCP 443 | the installation and the upgrades only |
@@ -327,26 +327,27 @@ The phones stay on plain HTTP: they cannot follow a redirection to HTTPS. Apache
 
 ## The service and Apache
 
-**The service**, `cisco-pdm.service`, runs as the user `cisco-pdm`. It starts again by itself after an error (5 seconds
-later), after **Restart Cisco PDM to Apply**, and when Cisco Apps names another CUCM publisher (exit status 75). Local
-changes go in a drop-in: `systemctl edit cisco-pdm`.
+**The service**, `voice-pdm.service`, runs as the user `voice-pdm`. It starts again by itself after an error (5 seconds
+later), after **Restart PDM to Apply**, and when Voice Apps names another CUCM publisher (exit status 75). Local changes
+go in a drop-in: `systemctl edit voice-pdm`.
 
-It listens on a Unix socket that only the group `cisco-pdm` can open; the installer adds Apache's user, `www-data`, to
+It listens on a Unix socket that only the group `voice-pdm` can open; the installer adds Apache's user, `www-data`, to
 that group. So no other program of the server can speak to it, or pretend to be Apache. Other PHP applications on the
 same server should not run as `www-data`: use php-fpm pools with their own users.
 
-**Apache.** The two sites of the server and their certificate are Cisco Apps'
-([its reference](https://github.com/darkponay/cisco-apps/blob/main/docs/reference.md)). Cisco PDM adds one file to each,
-from `deploy/apache/`:
+**Apache.** The two sites of the server and their certificate are Voice Apps'
+([its reference](https://github.com/darkponay/voice-apps/blob/main/docs/reference.md)). PDM adds one file to each, from
+`deploy/apache/`:
 
-- `cisco-pdm.conf` (port 80): the phones' screens, `/pdm/phone/`. They are logged without the end of the address, which
+- `voice-pdm.conf` (port 80): the phones' screens, `/pdm/phone/`. They are logged without the end of the address, which
   holds names and numbers searched. Any other `/pdm/` address goes to HTTPS.
-- `cisco-pdm-ssl.conf` (port 443): the pages, `/pdm/`, and CUCM's images at `/pdm/static/cucm/`, which Apache reads from
-  Cisco Apps' folder, `/var/www/cisco-apps/cucm/`. This file alone tells Cisco PDM that a request came through HTTPS:
-  without it, the pages answer "HTTPS only."
+- `voice-pdm-ssl.conf` (port 443): the pages, `/pdm/`, and CUCM's images at `/pdm/static/cucm/`, which Apache reads from
+  Voice Apps' folder, `/var/www/voice-apps/cucm/`. This file alone tells PDM that a request came through HTTPS: without
+  it, the pages answer "HTTPS only."
 
-An upgrade replaces these two files. Your own lines go in a file of your own in the same folder. For example, to let
-only the phones' networks reach the phone screens, `/etc/apache2/svc.d/local.conf`:
+An upgrade replaces these two files. Your own lines go in a file of your own in the same folder. Apache reads the files
+of a folder in alphabetical order, and the last one wins: give yours a name that comes after `voice-pdm`. For example,
+to let only the phones' networks reach the phone screens, `/etc/apache2/svc.d/zz-local.conf`:
 
 ```
 <Location /pdm/phone/>
@@ -358,19 +359,19 @@ Then `apache2ctl configtest && systemctl restart apache2`.
 
 ## Passwords and security
 
-- **Passwords**: CUCM's account (given by Cisco Apps) and the Stalwart app passwords are in the database as they are,
-  not encrypted. Only the user `cisco-pdm` can read it. Whoever can read a copy of the database can read them: keep the
+- **Passwords**: CUCM's account (given by Voice Apps) and the Stalwart app passwords are in the database as they are,
+  not encrypted. Only the user `voice-pdm` can read it. Whoever can read a copy of the database can read them: keep the
   backups as private. There is no secret file. No page, log or command shows a password.
-- **The login** is Cisco Apps': Cisco PDM never sees an administrator's password. Every administrator manages every
-  directory. Ordinary users never log in.
-- **The commands** run as the user `cisco-pdm`: as root, Cisco PDM refuses to open a database of another user.
-- **The images** of CUCM's look are not part of Cisco PDM: Cisco Apps fetches them from the publisher. The pages work
-  without them.
-- **Refused logons at CUCM.** Each one counts toward locking the account. When CUCM refuses the password, Cisco PDM
-  stops asking, then sends one request every 35 minutes.
-- **Refused logins at Stalwart.** Stalwart bans an address after too many. When it refuses the app password, Cisco PDM
-  tries again only once an hour, the service and the commands together. They note it in `stalwart-pause.json`: when this
-  file cannot be written, they ask nothing of Stalwart.
+- **The login** is Voice Apps': PDM never sees an administrator's password. Every administrator manages every directory.
+  Ordinary users never log in.
+- **The commands** run as the user `voice-pdm`: as root, PDM refuses to open a database of another user.
+- **The images** of CUCM's look are not part of PDM: Voice Apps fetches them from the publisher. The pages work without
+  them.
+- **Refused logons at CUCM.** Each one counts toward locking the account. When CUCM refuses the password, PDM stops
+  asking, then sends one request every 35 minutes.
+- **Refused logins at Stalwart.** Stalwart bans an address after too many. When it refuses the app password, PDM tries
+  again only once an hour, the service and the commands together. They note it in `stalwart-pause.json`: when this file
+  cannot be written, they ask nothing of Stalwart.
 - **What is logged**: who did what on the pages (with the names of the directories and sources they changed), the
   refused phones and why, the numbers that a change added to an additional directory or removed from it. Never a
   password, never a contact of a Stalwart address book.
@@ -378,26 +379,26 @@ Then `apache2ctl configtest && systemctl restart apache2`.
 
 ## What the installer does
 
-Cisco Apps runs `deploy/install.sh`, as root. In this order:
+Voice Apps runs `deploy/install.sh`, as root. In this order:
 
-1. It stops before any change if the server does not run Debian 13, or if Cisco Apps is missing or older than level 8
-   (`cisco-apps-update --require 8`). Once Cisco PDM is installed, it also stops while CUCM does not work in Cisco Apps:
+1. It stops before any change if the server does not run Debian 13, or if Voice Apps is missing or older than level 8
+   (`voice-apps-update --require 8`). Once PDM is installed, it also stops while CUCM does not work in Voice Apps:
    without it, the phones would lose their directories.
-2. It creates the system user `cisco-pdm`.
-3. It copies the code to `/opt/cisco-pdm/src`. It installs Cisco Apps' library and Cisco PDM in `/opt/cisco-pdm/venv`:
-   their Python libraries come from PyPI. It links `/usr/local/bin/cisco-pdm`.
-4. It creates `/var/lib/cisco-pdm`, the folder of the database.
-5. It writes `/etc/cisco-pdm/config.toml` for the server's name, which Cisco Apps gives (`cisco-apps-update --host`). A
+2. It creates the system user `voice-pdm`.
+3. It copies the code to `/opt/voice-pdm/src`. It installs Voice Apps' library and PDM in `/opt/voice-pdm/venv`: their
+   Python libraries come from PyPI. It links `/usr/local/bin/voice-pdm`.
+4. It creates `/var/lib/voice-pdm`, the folder of the database.
+5. It writes `/etc/voice-pdm/config.toml` for the server's name, which Voice Apps gives (`voice-apps-update --host`). A
    file already there is kept, and its name too.
-6. It writes the product file, `/etc/cisco-apps.d/cisco-pdm.toml`, and runs `cisco-apps-update`: the login then knows
-   Cisco PDM, and **Navigation** lists it.
-7. It installs `cisco-pdm.service`, enables it and restarts it. The file it replaces is kept as `cisco-pdm.service.old`.
-8. It adds `www-data` to the group `cisco-pdm`, and writes the two Apache files. It restarts Apache only when these
+6. It writes the product file, `/etc/voice-apps.d/voice-pdm.toml`, and runs `voice-apps-update`: the login then knows
+   PDM, and **Navigation** lists it.
+7. It installs `voice-pdm.service`, enables it and restarts it. The file it replaces is kept as `voice-pdm.service.old`.
+8. It adds `www-data` to the group `voice-pdm`, and writes the two Apache files. It restarts Apache only when these
    files or the group changed, after `apache2ctl configtest`. If Apache refuses the files, they are taken back.
-9. It checks that the login answers (`cisco-pdm check --login`).
+9. It checks that the login answers (`voice-pdm check --login`).
 
-An Apache file or a product file that differs from Cisco PDM's is replaced, and kept as `.bak`: the login needs the ones
-of this version.
+An Apache file or a product file that differs from PDM's is replaced, and kept as `.bak`: the login needs the ones of
+this version.
 
-It asks nothing. The Debian packages, Apache's modules, the two sites, their certificate and CUCM's images are Cisco
-Apps': this installer never changes them, nor the files of the other applications.
+It asks nothing. The Debian packages, Apache's modules, the two sites, their certificate and CUCM's images are
+Voice Apps': this installer never changes them, nor the files of the other applications.

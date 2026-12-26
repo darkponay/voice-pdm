@@ -2,7 +2,7 @@
 
 import pytest
 
-from ciscopdm.sources.naming import (
+from voicepdm.sources.naming import (
     DEFAULT_RULES,
     FIELDS,
     MAX_LINE_LENGTH,

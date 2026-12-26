@@ -4,10 +4,10 @@ import asyncio
 import itertools
 import uuid
 
-from ciscoapps_client import pages, texts
+from voiceapps_client import pages, texts
 
-from ciscopdm.cucm import services as services_module
-from ciscopdm.cucm.services import build_services, directory_key, load_services, normalize_uuid, service_url
+from voicepdm.cucm import services as services_module
+from voicepdm.cucm.services import build_services, directory_key, load_services, normalize_uuid, service_url
 from tests.conftest import K1, K2, K3
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
     BASE,
@@ -58,7 +58,7 @@ SUBSCRIPTIONS = [
     sub_row(U1, "SEP000000000002", url=service_url(URL, K1)),
     sub_row(U1, "SEP000000000001", url="http://old/pdm/phone/dir?d=" + K1, button="2"),  # older host
     sub_row(U1, "UDP_dlee", tkclass="254", pool=None, url=service_url(URL, K1)),
-    sub_row(U2, "SEP000000000003", url=f"{URL}/phone/menu?name=#DEVICENAME#"),  # Répertoires: not Cisco PDM's affair
+    sub_row(U2, "SEP000000000003", url=f"{URL}/phone/menu?name=#DEVICENAME#"),  # Répertoires: not PDM's affair
 ]
 
 
@@ -85,7 +85,7 @@ def test_services_are_found_by_url_with_their_subscribers():
     )
     assert fournisseurs.url_ok(service_url(URL, K1))
     (urgences,) = found.services(K2)
-    assert urgences.enterprise and not urgences.url_ok(service_url(URL, K2))  # an address instead of Cisco PDM's name
+    assert urgences.enterprise and not urgences.url_ok(service_url(URL, K2))  # an address instead of PDM's name
     assert found.everywhere(K2) and not found.everywhere(K1)
     assert found.services(K3) == ()
     subs = found.subscribers(K1)
@@ -311,14 +311,14 @@ def test_the_page_shows_the_service_and_its_subscribers(web):  # noqa: F811
     assert rows["SEP000000000001"][4] == ("subscription to an old URL (http://old/pdm/phone/dir?d=" + K1 + "): “Update "
                                           "Subscriptions” in CUCM; Service URL button 2")
     assert shown.root.text.count("old URL") == 1  # 1 of 3 is stale
-    assert "is not Cisco PDM's" not in service and "Read from CUCM" in shown.values
+    assert "is not PDM's" not in service and "Read from CUCM" in shown.values
     assert ("post", f"{BASE}/s/{K1}/cucm/refresh") in [
         (f.attrs["method"], f.attrs["action"]) for f in shown.root.all("form")]
 
     urgences = page(client, f"/ui/s/{K2}")
     assert urgences.values["Phones"] == "all (Enterprise Subscription)"
     assert urgences.values["Visible On"] == "all phones (Enterprise Subscription)"
-    assert "Its URL is not Cisco PDM's: http://10.0.0.5/pdm/phone/dir?d=" in urgences.groups["Phone Service “Urgences”"].text
+    assert "Its URL is not PDM's: http://10.0.0.5/pdm/phone/dir?d=" in urgences.groups["Phone Service “Urgences”"].text
     assert "CUCM has no subscriptions to list" in urgences.groups["Subscriptions in CUCM"].text
 
     clients = page(client, f"/ui/s/{K3}")
@@ -352,7 +352,7 @@ def test_before_cucm_is_read_the_page_says_so(web):  # noqa: F811
     key = state.store.add_shared("Fournisseurs")
     login(client)
     shown = page(client, f"/ui/s/{key}")
-    assert shown.values["Service"] == "Cisco PDM has not read CUCM's services yet"
+    assert shown.values["Service"] == "PDM has not read CUCM's services yet"
     assert shown.values["Read from CUCM"].startswith("not yet")
     assert published(client) == {"Fournisseurs": "?"}
 
@@ -423,7 +423,7 @@ def test_a_slow_refresh_answers_before_the_proxy_gives_up(web, monkeypatch):  # 
 def test_deleting_names_the_service_left_in_cucm(web):  # noqa: F811
     client, state, _, admin = web
     shared_with_services(state)
-    state.axl = FakeAxl()  # Cisco PDM can write: it offers to delete the service too
+    state.axl = FakeAxl()  # PDM can write: it offers to delete the service too
     login(client)
     asked = page(client, f"/ui/s/{K1}/delete")
     assert asked.values["CUCM Services"] == "“Fournisseurs” (3 subscriptions)"

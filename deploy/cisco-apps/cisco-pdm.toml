@@ -1,2 +1,0 @@
-# Cisco PDM on this host (cisco-apps' preset gives its name and its address). Written by Cisco PDM's deploy/install.sh.
-shared_login = true

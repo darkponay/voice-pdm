@@ -13,10 +13,10 @@ import pytest
 from defusedxml import ElementTree as ET
 from starlette.testclient import TestClient
 
-from ciscopdm import cli
-from ciscopdm.contacts import Contact
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.inventory import (
+from voicepdm import cli
+from voicepdm.contacts import Contact
+from voicepdm.cucm import soap
+from voicepdm.cucm.inventory import (
     DEFAULT_LOCALE_SQL,
     EM_LOGINS_SQL,
     EM_SQL,
@@ -31,10 +31,10 @@ from ciscopdm.cucm.inventory import (
     build_inventory,
     load_inventory,
 )
-from ciscopdm.phone.index import build_index, page_rows
-from ciscopdm.phone.language import LANGUAGES, negotiate, plural_index
-from ciscopdm.phone.texts import KINDS, TEXTS, kind_names, results, screen_language
-from ciscopdm.server import create_app
+from voicepdm.phone.index import build_index, page_rows
+from voicepdm.phone.language import LANGUAGES, negotiate, plural_index
+from voicepdm.phone.texts import KINDS, TEXTS, kind_names, results, screen_language
+from voicepdm.server import create_app
 from tests.test_access import ROWS
 from tests.test_inventory import CONTROLLED_ROWS, DEVICE_ROWS, FakeAxl, em_row
 from tests.test_phone import keys, profile_row, state  # noqa: F401 - pytest fixture
@@ -122,7 +122,7 @@ def test_results_take_each_languages_plural():
     ("fr_FR", "fr"), ("de_DE", "de"), ("es_CO", "es"), ("en_GB", "en"), ("en_US", "en"), ("fr-CA", "fr"),
     ("FR_fr", "fr"), ("it_IT", "xx"), ("pt_BR", "xx"), ("", "xx"), (None, "xx"),
 ])
-def test_the_language_is_the_locales_first_part_when_cisco_pdm_has_it(locale, expected):
+def test_the_language_is_the_locales_first_part_when_pdm_has_it(locale, expected):
     assert screen_language(locale, "xx") == expected
 
 
@@ -307,7 +307,7 @@ EXPECTED = {
 def test_the_phone_screens_still_come_in_four_languages(state):  # noqa: F811
     """The config site is in English only, not the phones: one service shows each
     phone its screens in its CUCM User Locale's language, English, French, German or Spanish."""
-    from ciscopdm.web.fields import FIELDS
+    from voicepdm.web.fields import FIELDS
 
     service = client(state)
     titles = {}
@@ -385,13 +385,13 @@ def test_refusals_and_waits_are_in_the_phones_language_too(state):  # noqa: F811
 
 def views_log(caplog, level):
     """What the phone views logged at `level`."""
-    return [r.getMessage() for r in caplog.records if r.levelno == level and r.name == "ciscopdm.phone.views"]
+    return [r.getMessage() for r in caplog.records if r.levelno == level and r.name == "voicepdm.phone.views"]
 
 
 @pytest.fixture
 def clock(monkeypatch):
     """The phone views' time.time(): it stands still, and only read_again moves it on."""
-    from ciscopdm.phone import views
+    from voicepdm.phone import views
 
     now = [1_000_000.0]
     monkeypatch.setattr(views, "time", SimpleNamespace(time=lambda: now[0]))
@@ -406,7 +406,7 @@ def read_again(state, clock, lang):
 
 
 def test_the_phones_accept_language_never_chooses(state, caplog):  # noqa: F811
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     phone_in(state, "fr")
     service = client(state)  # one service: what it logged, it remembers
     for header in ("de_DE", "de-DE", "es", "en-US,en;q=0.9", "de_DE"):
@@ -436,7 +436,7 @@ def test_the_header_never_chooses_for_a_phone_without_a_locale_of_its_own(state,
 
 
 def test_a_mismatch_is_warned_about_when_a_later_read_of_cucm_still_gives_it(state, caplog, clock):  # noqa: F811
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -444,7 +444,7 @@ def test_a_mismatch_is_warned_about_when_a_later_read_of_cucm_still_gives_it(sta
         screen(state, LINE, using=service, **{"Accept-Language": header})
 
     for header in ("de_DE", "de-DE", "es", "es"):
-        ask(header)  # the phone may be ahead of Cisco PDM's last read: no warning yet
+        ask(header)  # the phone may be ahead of PDM's last read: no warning yet
     assert views_log(caplog, logging.WARNING) == []
     assert [m for m in views_log(caplog, logging.INFO) if " asks in " in m] == [
         "phone SEP000000000001 asks in de (Accept-Language 'de_DE') but its CUCM User Locale, as read 10 s ago, "
@@ -474,11 +474,11 @@ def test_a_mismatch_is_warned_about_when_a_later_read_of_cucm_still_gives_it(sta
     ]
 
 
-def test_a_phone_ahead_of_cisco_pdms_last_read_is_not_warned_about(state, caplog, clock):  # noqa: F811
+def test_a_phone_ahead_of_pdms_last_read_is_not_warned_about(state, caplog, clock):  # noqa: F811
     """A hot-desk phone: an Extension Mobility login (or a User Locale changed in CUCM) changes
-    its language at once, Cisco PDM's at the next read. That is not a wrong precedence rule, and
+    its language at once, PDM's at the next read. That is not a wrong precedence rule, and
     it does not use up the warning of a later real one."""
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -501,10 +501,10 @@ def test_a_phone_ahead_of_cisco_pdms_last_read_is_not_warned_about(state, caplog
 
 def test_a_hot_desk_phone_used_once_per_login_is_not_warned_about(state, caplog, clock):  # noqa: F811
     """German users log in now and then on a French phone, each opening the directory once,
-    before Cisco PDM's next read: the same mismatch is seen again only after reads it was not
+    before PDM's next read: the same mismatch is seen again only after reads it was not
     seen under. That is the inventory's lag, not a wrong rule: no warning until the mismatch
     is seen under two consecutive reads."""
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -526,7 +526,7 @@ def test_a_hot_desk_phone_used_once_per_login_is_not_warned_about(state, caplog,
 def test_an_agreement_in_between_starts_the_wait_again(state, caplog, clock):  # noqa: F811
     """Asked in German, then in French, then in German again under the next read: someone
     logged out and someone else in. The phone agreeing drops what was waiting."""
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -541,9 +541,9 @@ def test_an_agreement_in_between_starts_the_wait_again(state, caplog, clock):  #
 
 
 def test_no_warning_while_the_newest_logins_disagree_with_the_inventory(state, caplog, clock):  # noqa: F811
-    """Before warning, who is logged in where is read again: a login since Cisco PDM's last read
+    """Before warning, who is logged in where is read again: a login since PDM's last read
     explains the mismatch (the phone took the user's locale)."""
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -574,7 +574,7 @@ def test_who_is_logged_in_is_read_again_before_a_warning_at_most_once_a_minute(s
             Axl.queries.append(query)
             return [{"devicename": PHONE, "profilename": "EM_hans"}]  # logged in now
 
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
 
@@ -594,7 +594,7 @@ def test_who_is_logged_in_is_read_again_before_a_warning_at_most_once_a_minute(s
 
 
 def test_a_header_that_agrees_or_names_no_screen_language_is_not_warned_about(state, caplog, clock):  # noqa: F811
-    caplog.set_level(logging.INFO, logger="ciscopdm.phone.views")
+    caplog.set_level(logging.INFO, logger="voicepdm.phone.views")
     read_again(state, clock, "fr")
     service = client(state)
     for header in ("fr_FR", "fr-FR", "it-IT", "x" * 300, ""):
@@ -686,7 +686,7 @@ def test_a_generated_sources_preview_names_the_kinds_in_the_pages_language(web):
 
 
 def test_deleting_a_shared_directory_quotes_what_phones_show_in_the_pages_language(web):  # noqa: F811
-    from ciscoapps_client.reading import read
+    from voiceapps_client.reading import read
 
     from tests.test_web import ORIGIN
 
@@ -708,7 +708,7 @@ def test_phone_prints_the_screen_language_and_why(tmp_path, capsys):
     cases = [
         ([], "fr (fr_FR, enterprise parameter Default User Locale)"),
         ([own("SEP000000000002", cdc="3")], "de (de_DE, common device configuration)"),
-        ([own("SEP000000000002", phone="5")], "fr (it_IT, phone: no Cisco PDM texts in it, Default Screen Language)"),
+        ([own("SEP000000000002", phone="5")], "fr (it_IT, phone: no PDM texts in it, Default Screen Language)"),
     ]
     for locale_rows, expected in cases:
         cfg, ctx = make(tmp_path)
@@ -749,5 +749,5 @@ def test_check_says_what_phones_get_when_the_locales_are_partly_known():
     inv = inventory(own(PHONE), default=[])
     assert cli.user_locales_line(inv, cfg) == (
         "de_DE, en_GB, en_US, es_CO, fr_FR, it_IT installed; Default User Locale unknown: phones without a User "
-        "Locale show en; Cisco PDM has no screens in it_IT: such phones show the Default Screen Language (en)")
+        "Locale show en; PDM has no screens in it_IT: such phones show the Default Screen Language (en)")
     assert cli.user_locales_line(inventory(installed=[]), cfg).startswith("none read (see the note above); ")

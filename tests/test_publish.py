@@ -6,13 +6,13 @@ import re
 
 import httpx
 import pytest
-from ciscoapps_client import forms, pages, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import forms, pages, texts
+from voiceapps_client.reading import read
 
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.axl import AxlClient
-from ciscopdm.cucm.services import ascii_service_name, build_services, service_name_problem, service_url
-from ciscopdm.web import views
+from voicepdm.cucm import soap
+from voicepdm.cucm.axl import AxlClient
+from voicepdm.cucm.services import ascii_service_name, build_services, service_name_problem, service_url
+from voicepdm.web import views
 from tests.conftest import K1, K2, K3
 from tests.test_services import SERVICES, SUBSCRIPTIONS, U1, U3, URL, FakeAxl, service_row, shared_with_services, sub_row
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
@@ -55,7 +55,7 @@ def test_add_sends_the_fields_in_the_schema_order_and_returns_the_uuid():
     axl, seen = recording_client([httpx.Response(200, content=answer("addIpPhoneServices", f"<return>{NEW_UUID}</return>"))])
     url = service_url(URL, K1)
     uuid = asyncio.run(axl.add_phone_service(name="Fournisseurs & <Cie>", ascii_name="Fournisseurs & <Cie>",
-                                             description="Cisco PDM: additional directory x", url=url, enterprise=False))
+                                             description="PDM: additional directory x", url=url, enterprise=False))
     assert uuid == "8a1f0000-1111-2222-3333-444455556666"
     action, body = seen[0]
     assert action == '"CUCM:DB ver=15.0 addIpPhoneServices"'
@@ -165,7 +165,7 @@ def test_publish_asks_then_creates_the_service(web):  # noqa: F811
     assert state.axl.writes == []  # not yet
     done = confirm(client, asked, "Publish to CUCM")
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/s/{K1}"
-    assert state.axl.writes == [("add", "Fournisseurs Élec", "Fournisseurs Elec", f"Cisco PDM: additional directory {K1}",
+    assert state.axl.writes == [("add", "Fournisseurs Élec", "Fournisseurs Elec", f"PDM: additional directory {K1}",
                                  service_url(URL, K1), True)]
     shown = after(client, done)
     assert shown.status == [("info", texts.ADDED), ("info", "Service “Fournisseurs Élec” created in CUCM. The phones will show "
@@ -220,7 +220,7 @@ def test_nothing_is_written_when_cucm_cannot_be_read_first(web):  # noqa: F811
     state.axl = Unreadable()
     login(client)
     post(client, admin, f"/ui/s/{K1}/cucm/publish", name="Fournisseurs", confirm="1")
-    assert "Cisco PDM cannot read CUCM (HTTP 500 from CUCM): nothing was written" in said(client, K1)
+    assert "PDM cannot read CUCM (HTTP 500 from CUCM): nothing was written" in said(client, K1)
     assert state.axl.writes == []
 
 
@@ -286,7 +286,7 @@ def test_remove_asks_with_the_subscriptions_then_deletes_the_service_only(web): 
     assert (asked.values["Service Name"], asked.values["Subscriptions"]) == ("Fournisseurs", "3")
     _question, warning = [text for kind, text in asked.status if kind == "warning"]
     assert warning.startswith("Its 3 subscriptions are deleted too: CUCM restarts those phones at once")
-    assert "The directory stays in Cisco PDM" in warning and state.axl.writes == []
+    assert "The directory stays in PDM" in warning and state.axl.writes == []
     shown = after(client, confirm(client, asked, "Delete from CUCM"))
     assert state.axl.writes == [("remove", U1)]
     assert shown.status == [("info", texts.DELETED), ("info", views.SUBSCRIBED_RESTART)] and "publish" in actions(shown)
@@ -319,14 +319,14 @@ def test_a_service_published_since_the_question_is_not_deleted_with_the_director
     keys = [n.attrs["value"] for n in listed.root.all("input", name="selected")]
     several = listed.press(client, "Delete Selected", headers=ORIGIN, tick=[k for k in keys if k.startswith(K1)])
     published = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
-    state.services = build_services(published, [])  # another admin, and Cisco PDM read it
+    state.services = build_services(published, [])  # another admin, and PDM read it
     state.axl.services = list(published)
     again = alone.press(client, "Delete", headers=ORIGIN)
     assert again.status_code == 409 and views.CHANGED_SINCE.format(record="Fournisseurs") in again.root.text
     assert "“Fournisseurs” (0 subscriptions)" in again.values["CUCM Services"]  # asked again, with the service
     assert several.press(client, "Delete", headers=ORIGIN).status_code == 303
     assert views.CHANGED_SINCE.format(record=K1) in " ".join(text for _, text in page(client, "/ui/s/").status)
-    # Not read by Cisco PDM yet: CUCM is asked right before the deletion.
+    # Not read by PDM yet: CUCM is asked right before the deletion.
     state.axl.services.append(service_row(U3, "Urgences", service_url(URL, K1)))
     kept = again.press(client, "Delete", headers=ORIGIN)
     assert kept.status_code == 303 and K1 in state.store.labels() and state.axl.writes == []
@@ -342,7 +342,7 @@ def test_a_directory_goes_with_no_subscription_that_the_question_did_not_count(w
     login(client)
     alone, listed = page(client, f"/ui/s/{K1}/delete"), page(client, "/ui/s/")
     several = listed.press(client, "Delete Selected", headers=ORIGIN, tick=ticked(listed, K1))
-    # BAT, since the question; not read by Cisco PDM yet: CUCM is asked right before the deletion.
+    # BAT, since the question; not read by PDM yet: CUCM is asked right before the deletion.
     state.axl.subscriptions = list(many)
     kept = after(client, confirm(client, alone))
     assert kept.status == [("error", "More devices are subscribed to “Fournisseurs” than the question said. Try again."),
@@ -510,7 +510,7 @@ def test_a_slow_write_answers_before_the_proxy_gives_up_and_finishes(web, monkey
 
 
 def test_nothing_unseen_is_written_when_cucm_changed_since_the_page(web):  # noqa: F811
-    """Cisco PDM read the service enabled; someone disabled it in CUCM since. Renaming it
+    """PDM read the service enabled; someone disabled it in CUCM since. Renaming it
     from the stale page must not quietly enable it again."""
     client, state, _, admin = web
     rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
@@ -539,7 +539,7 @@ def test_a_refused_name_does_not_hide_that_the_service_changed(web):  # noqa: F8
     state.axl = WritingAxl([dict(rows[0], enabled="f")], [])
     login(client)
     shown = directory(client, K1)
-    state.services = build_services(state.axl.services, [])  # disabled in CUCM since, and Cisco PDM read it
+    state.services = build_services(state.axl.services, [])  # disabled in CUCM since, and PDM read it
     refused = shown.press(client, "Update in CUCM", headers=ORIGIN, name='Un "autre"', enabled="1")
     assert refused.status_code == 400 and dict(refused.form("service-0-form")[2])["was_enabled"] == "1"
     refused.press(client, "Update in CUCM", headers=ORIGIN, name="Un autre", enabled="1")
@@ -589,7 +589,7 @@ def test_a_service_renamed_since_the_question_is_not_deleted(web):  # noqa: F811
 def test_the_question_counts_the_subscriptions_cucm_has_now(web):  # noqa: F811
     client, state, _, admin = web
     rows = [service_row(U1, "Fournisseurs", service_url(URL, K1))]
-    shared_with_services(state, rows, [])  # Cisco PDM's last read: none
+    shared_with_services(state, rows, [])  # PDM's last read: none
     state.axl = WritingAxl(rows, [sub_row(U1, "SEP000000000001", url=service_url(URL, K1))])
     login(client)
     asked = read(post(client, admin, f"/ui/s/{K1}/cucm/remove", uuid=U1))
@@ -663,7 +663,7 @@ def test_a_slow_deletion_says_it_goes_on(web, monkeypatch):  # noqa: F811
 
 def ticked(shown, *keys):
     """The check boxes of these additional directories, on their list."""
-    from ciscoapps_client.lists import split_key
+    from voiceapps_client.lists import split_key
 
     boxes = {split_key(n.attrs["value"])[0]: n.attrs["value"] for n in shown.root.all("input", name="selected")}
     return [boxes[key] for key in keys]

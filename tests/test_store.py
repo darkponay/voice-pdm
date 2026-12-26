@@ -8,10 +8,10 @@ from dataclasses import replace
 
 import pytest
 
-from ciscopdm import config
-from ciscopdm.contacts import Contact
-from ciscopdm.cucm import lineapply
-from ciscopdm.store import (
+from voicepdm import config
+from voicepdm.contacts import Contact
+from voicepdm.cucm import lineapply
+from voicepdm.store import (
     _OLD_PERSONAL_GLOB,
     LINE_BY_INSTALL,
     LINE_BY_PDM,
@@ -39,7 +39,7 @@ from ciscopdm.store import (
 
 @pytest.fixture
 def store(tmp_path):
-    s = Store(tmp_path / "cisco-pdm.db")
+    s = Store(tmp_path / "voice-pdm.db")
     yield s
     s.close()
 
@@ -71,7 +71,7 @@ def test_replace_contacts_for_unknown_source(store):
 
 
 def test_reopen_keeps_data(tmp_path):
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     s = Store(path)
     s.set_label("+33199002627", "x")
     s.close()
@@ -130,7 +130,7 @@ def test_database_folder_that_cannot_be_created(tmp_path):
     blocker = tmp_path / "not-a-folder"
     blocker.write_text("")
     with pytest.raises(StoreError, match="cannot create the database folder"):
-        Store(blocker / "cisco-pdm.db")
+        Store(blocker / "voice-pdm.db")
 
 
 # ----- migrations 12 and 13: the Self Care Portal, then the personal directories removed --------------
@@ -140,7 +140,7 @@ AT = "2026-11-24T13:00:00+00:00"
 
 
 def replay(db, count):
-    """The first `count` migrations, as an older version of Cisco PDM ran them."""
+    """The first `count` migrations, as an older version of PDM ran them."""
     for version, script in enumerate(MIGRATIONS[:count], start=1):
         if callable(script):
             script(db)
@@ -209,7 +209,7 @@ def table_sql(db, name):
 def test_schema_11_upgrades_to_14_as_an_installed_database(tmp_path):
     """An install's path: 12 removes the Self Care Portal's data, 13 the personal directory (its Stalwart
     book and its typed entries with it), 14 turns the notes stored as JSON into their sentences."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     ids, version = schema_11(path)
     store = Store(path)
     try:
@@ -234,7 +234,7 @@ def test_schema_11_upgrades_to_14_as_an_installed_database(tmp_path):
         # by 13; not by 14: phones do not show notes).
         assert db.execute("SELECT COUNT(*) FROM meta WHERE key LIKE 'next%phone%'").fetchone()[0] == 0
         assert store.data_version() == version + 2
-        # 20: the logins are cisco-apps'.
+        # 20: the logins are voice-apps'.
         assert table_sql(db, "last_login_by_realm") is None and table_sql(db, "last_login") is None
     finally:
         store.close()
@@ -249,7 +249,7 @@ def test_schema_11_upgrades_to_14_as_an_installed_database(tmp_path):
 
 def test_schema_10_upgrades_without_the_logins_of_the_config_page(tmp_path):
     """An install at schema 10 (before the portal) goes through 11, 12 and 13, which move its last logins
-    from table to table; they go at last (20): the login is cisco-apps'."""
+    from table to table; they go at last (20): the login is voice-apps'."""
     path = tmp_path / "head.db"
     db = sqlite3.connect(path)
     replay(db, 10)
@@ -322,7 +322,7 @@ def rows(db, sql):
 
 
 def test_schema_12_upgrades_to_13_deleting_the_personal_directories_only(tmp_path):
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     ids, version = schema_12(path)
     before = sqlite3.connect(path)
     kept = {table: rows(before, f"SELECT * FROM {table} WHERE {where} ORDER BY 1") for table, where in (
@@ -419,10 +419,10 @@ T0 = 1_795_950_000.0  # a time.time() on 2026-11-29: the job's clock is given, a
 DAY = 86400
 JOB = "job"
 CLI = "command line (dlee)"
-RUN_FILE = "/var/lib/cisco-pdm/line-services-runs/20261129T1200Z-job.json"
+RUN_FILE = "/var/lib/voice-pdm/line-services-runs/20261129T1200Z-job.json"
 U1 = "803576ce-6f0e-4a8b-9c3d-2a1b0c9d8e7f"  # a service's uuid
 PHONE, OTHER = "SEP00AA00000002", "SEP00BB00000001"
-LIMIT_REASON = ("written 2 times in 24 hours (the limit on System > Phone Settings): something undoes Cisco PDM's "
+LIMIT_REASON = ("written 2 times in 24 hours (the limit on System > Phone Settings): something undoes PDM's "
                 "writes (Self Care, a change in CUCM, or a bug)")
 
 
@@ -457,12 +457,12 @@ def schema_14(path):
     return version
 
 
-def test_schema_18_upgrades_to_20_deleting_what_is_cisco_apps_now(tmp_path):
-    """The Login Domain setting is gone (19); so are Cisco PDM's own CUCM settings, RisPort70 nodes, administrators,
-    time zone, CUCM password, setup codes and logins (20): cisco-apps', shared by the host's applications. config.py refuses
+def test_schema_18_upgrades_to_20_deleting_what_is_voice_apps_now(tmp_path):
+    """The Login Domain setting is gone (19); so are PDM's own CUCM settings, RisPort70 nodes, administrators,
+    time zone, CUCM password, setup codes and logins (20): voice-apps', shared by the host's applications. config.py refuses
     a setting the config page may not set, so none may stay. The rest does, a Stalwart password included, and the
     phones see nothing of it."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     db = sqlite3.connect(path)
     replay(db, 18)
     gone = {"web.login_domain": '"example.net"', "cucm.publisher": '"cucm-pub.example.net"', "cucm.api_user": '"api"',
@@ -486,15 +486,15 @@ def test_schema_18_upgrades_to_20_deleting_what_is_cisco_apps_now(tmp_path):
         tables = {row[0] for row in store._db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
         assert not tables & {"setup_code", "login_failure", "last_login"} and "shared" in tables
         assert store.shared_settings() is None and store.data_version() == version
-        assert store.old_publisher() == "cucm-pub.example.net"  # until cisco-apps gives its own
+        assert store.old_publisher() == "cucm-pub.example.net"  # until voice-apps gives its own
         store.keep_shared_settings("its settings")
         assert store.shared_settings() == "its settings" and store.old_publisher() == ""
     finally:
         store.close()
 
 
-def test_what_cisco_apps_last_gave_is_kept_without_waking_the_phones(tmp_path):
-    store = Store(tmp_path / "cisco-pdm.db")
+def test_what_voice_apps_last_gave_is_kept_without_waking_the_phones(tmp_path):
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         version = store.data_version()
         store.keep_shared_settings("one")
@@ -507,7 +507,7 @@ def test_what_cisco_apps_last_gave_is_kept_without_waking_the_phones(tmp_path):
 def test_schema_14_upgrades_to_15_with_the_job_stopped_by_install(tmp_path):
     """The deploy of step 9 writes nothing to CUCM: the upgrade leaves the job stopped, as on a new
     database, and changes nothing else (phones see nothing of it)."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     version = schema_14(path)
     store = Store(path)
     try:
@@ -544,7 +544,7 @@ def test_schema_14_upgrades_to_15_with_the_job_stopped_by_install(tmp_path):
 def test_schema_15_upgrades_to_16_keeping_the_jobs_state_with_no_run_and_no_pass_asked(tmp_path):
     """The deploy of the Job Scheduler rework: the job's state as it was (Started stays Started), no
     pass asked, an empty run history; a new database gets the same schema."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     db = sqlite3.connect(path)
     replay(db, 15)
     db.execute("UPDATE line_job SET state = 'started', changed_at = ?, changed_by = 'gbernard', started_at = ?, "
@@ -580,7 +580,7 @@ def test_schema_16_upgrades_to_17_keeping_the_run_history_its_rows_with_no_end_t
     """The deploy of the runs listed as jobs (System > Directory Sync Jobs): the runs stored before keep their
     ids (their Job Ids) and have no end time; the next run gets the next id, never one given before,
     with its end stored; a new database gets the same schema."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     db = sqlite3.connect(path)
     replay(db, 16)
     db.executemany("INSERT INTO line_run (kind, at, result, processed, failed, total, who) "
@@ -616,7 +616,7 @@ def test_schema_17_upgrades_to_18_keeping_the_runs_with_no_submit_time(tmp_path)
     job started, runs stored): the runs keep their ids, launch, end and Last User, with no submit time
     (the pages show their launch); the job's state is as it was; a new run stores its own; it runs
     once; a new database gets the same schema."""
-    path = tmp_path / "cisco-pdm.db"
+    path = tmp_path / "voice-pdm.db"
     db = sqlite3.connect(path)
     replay(db, 17)
     db.execute("UPDATE line_job SET state = 'started', changed_at = ?, changed_by = 'axladmin', started_at = ?, "
@@ -789,7 +789,7 @@ def test_start_and_stop(store):
     assert job.started and not job.braked
     assert (job.changed_by, job.reason, job.started_at) == ("dlee", None, T0 + 300)
     # A brake of a started job; the installation check at service start, which is no brake.
-    assert store.stop_line_job(LINE_BY_PDM, f"Cisco PDM's plan does not converge on {PHONE} (a bug)", now=T0 + 400)
+    assert store.stop_line_job(LINE_BY_PDM, f"PDM's plan does not converge on {PHONE} (a bug)", now=T0 + 400)
     assert store.line_job().braked
     store.start_line_job("dlee", "inst-b", now=T0 + 500)
     assert store.stop_line_job(LINE_BY_INSTALL, "database moved", now=T0 + 600)
@@ -957,7 +957,7 @@ def test_the_in_flight_record(store):
 
 def test_a_clean_shutdown_stops_showing_the_pass_it_cut_and_the_next_pass(store):
     """mark_line_shutdown, in its one database write: the record marked, and the pass's times cleared
-    (`cisco-pdm check` reads them while the service is down), with a record or without; the
+    (`voice-pdm check` reads them while the service is down), with a record or without; the
     heartbeat stays."""
     store.start_line_job("gbernard", "inst-a", now=T0)
     store.line_pass_began(now=T0 + 5)

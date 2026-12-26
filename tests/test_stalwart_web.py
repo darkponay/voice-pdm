@@ -1,5 +1,5 @@
 """The config page's “Stalwart Address Book” source kind, and “Stalwart Address Books” (/ui/stalwart), a
-read-only information page: the books shared with Cisco PDM and the sources that use them. The
+read-only information page: the books shared with PDM and the sources that use them. The
 Stalwart servers are those set on “Stalwart Servers” (in the database, with their app
 passwords). Someone's contacts are never logged. (Moved here from tests/test_personal_web.py
 when the personal directories and “Link” were removed.)"""
@@ -11,18 +11,18 @@ import logging
 import time
 
 import pytest
-from ciscoapps_client import pages, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import pages, texts
+from voiceapps_client.reading import read
 
-from ciscopdm.config import StalwartConfig
-from ciscopdm.contacts import Contact
-from ciscopdm.stalwart.sync import book_settings
-from ciscopdm.store import DirectoryRow
-from ciscopdm.web.linelist import line_rows
+from voicepdm.config import StalwartConfig
+from voicepdm.contacts import Contact
+from voicepdm.stalwart.sync import book_settings
+from voicepdm.store import DirectoryRow
+from voicepdm.web.linelist import line_rows
 from tests.test_access import INV
 from tests.test_stalwart import PASSWORD, URL, USER, FakeStalwart, card, make_client
 from tests.test_users import FakeAxl
-from ciscopdm.web import views
+from voicepdm.web import views
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
     BASE,
     ORIGIN,
@@ -82,7 +82,7 @@ def follow_servers(state, monkeypatch, make, pause=None):
     """The service's Stalwart side, as cli.serve() builds it (State(stalwart_client=...)): the
     servers come from the database. The "stalwart <name>" jobs are not started (their names
     are returned): tests run what they would (refresh, discover) themselves."""
-    from ciscopdm.stalwart.sync import StalwartSync
+    from voicepdm.stalwart.sync import StalwartSync
 
     state.stalwart = StalwartSync(state.store, (), make, region="FR", outside_prefix="0", pause=pause)
     started = []
@@ -93,7 +93,7 @@ def follow_servers(state, monkeypatch, make, pause=None):
 
 @pytest.fixture
 def lab(plain, monkeypatch):
-    """As `plain`, with the Stalwart server "lab" (FakeStalwart) sharing books with Cisco PDM, set
+    """As `plain`, with the Stalwart server "lab" (FakeStalwart) sharing books with PDM, set
     on “Stalwart Servers” (in the database, with its app password) and followed by the service."""
     client, state, admin = plain
     fake = FakeStalwart()
@@ -251,7 +251,7 @@ def test_add_a_book_as_a_source(lab, caplog):
     assert "lab|w|c5" not in offered  # shared with more rights: not offered
     assert "(empty: the address book's name)" in shown.root.text
     assert "for one person's address book, subscribe only that person's phones" in shown.root.text
-    with caplog.at_level(logging.DEBUG, logger="ciscopdm"):
+    with caplog.at_level(logging.DEBUG, logger="voicepdm"):
         done = post(client, admin, f"/ui/s/{key}/src/new", kind="stalwart", book="lab|b|c1", name="")
     (source,) = state.store.sources(key)
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/src/{source.id}"
@@ -285,7 +285,7 @@ def test_a_book_must_still_be_shared_when_it_is_added(lab):
     assert status == 400 and texts.required("Address Book") in text
     for bad in ("lab|b|nope", "lab|b", "other|b|c1", "lab|w|c5", "lab|b|c1|x"):
         status, text, _ = add(bad)
-        assert status == 400 and "This address book is no longer shared with Cisco PDM" in text, bad
+        assert status == 400 and "This address book is no longer shared with PDM" in text, bad
     server(state).discovery.books.clear()  # the owner stopped sharing it since the page was shown
     status, text, shown = add("lab|b|c1")
     assert status == 400 and "This address book is no longer shared" in text
@@ -344,21 +344,21 @@ def test_read_stalwart_again_wakes_its_servers_job(lab):
     assert "Stalwart was read again less than a minute ago" in refresh()
     server(state).paused = True
     text = refresh()
-    assert "Stalwart “lab” refuses Cisco PDM's connection (cisco-pdm@example.test)" in text
+    assert "Stalwart “lab” refuses PDM's connection (voice-pdm@example.test)" in text
     assert "its app password was refused" in text
     assert ("Save a new app password on the server's page (System > Stalwart Servers): "
             "that lifts this pause.") in text
-    assert "cisco-pdm stalwart reset" not in text and "stalwart_lab" not in text  # no command, no secret file
+    assert "voice-pdm stalwart reset" not in text and "stalwart_lab" not in text  # no command, no secret file
     other = state.store.add_source("+33140000101", "stalwart", "Ailleurs", settings=book_settings("gone", "b", "c1"))
     response = post(client, admin, f"/ui/src/{other}/refresh")
     shown = page(client, f"/ui/src/{other}")
     assert response.status_code == 303
-    assert ("The Stalwart server “gone” of this source no longer exists in Cisco PDM (System > Stalwart Servers)"
+    assert ("The Stalwart server “gone” of this source no longer exists in PDM (System > Stalwart Servers)"
             in shown.root.text)
-    assert "no longer exists in Cisco PDM" in shown.values["Server"] and shown.values["Address Book"] == "?"
-    state.stalwart = None  # when Cisco PDM cannot build Stalwart clients, it knows no server
+    assert "no longer exists in PDM" in shown.values["Server"] and shown.values["Address Book"] == "?"
+    state.stalwart = None  # when PDM cannot build Stalwart clients, it knows no server
     post(client, admin, f"/ui/src/{sid}/refresh")
-    assert "“lab” of this source no longer exists in Cisco PDM" in said(client, f"/ui/src/{sid}")
+    assert "“lab” of this source no longer exists in PDM" in said(client, f"/ui/src/{sid}")
 
 
 def test_a_book_source_is_renamed_never_given_a_file_and_deleted_after_a_question(lab):
@@ -380,7 +380,7 @@ def test_a_book_source_is_renamed_never_given_a_file_and_deleted_after_a_questio
 
 
 def test_the_books_page_lists_owners_and_books_read_only(lab):
-    """An information page: what each server shares with Cisco PDM, and nothing to change there (the one
+    """An information page: what each server shares with PDM, and nothing to change there (the one
     button, “Refresh”, reads Stalwart again). Nothing of CUCM is read for it."""
     client, state, admin, fake = lab
     fake.accounts["z"] = {"name": "broken@example.test", "description": "", "read_only": True, "fail": "serverFail",
@@ -389,7 +389,7 @@ def test_the_books_page_lists_owners_and_books_read_only(lab):
     assert (shown.status_code, shown.title, shown.status) == (200, "Stalwart Address Books", [("info", texts.READY)])
     assert state.axl.reads == 0 and shown.toolbar == shown.bottom == ["Refresh"]
     values = shown.values
-    assert (values["Server"], values["Cisco PDM's Account"]) == (URL, "cisco-pdm@example.test")
+    assert (values["Server"], values["PDM's Account"]) == (URL, "voice-pdm@example.test")
     assert "not yet" not in values["Read from Stalwart"]
     shared = shown.groups["Stalwart “lab”"]
     assert [th.text for th in shared.all("th")] == ["Owner", "Address Book", "Used By"]  # no other column
@@ -404,9 +404,9 @@ def test_the_books_page_lists_owners_and_books_read_only(lab):
     assert {form.attrs["action"] for form in posts} == {f"{BOOKS}/refresh"}
     assert all({n.attrs["type"] for n in form.all("input")} == {"hidden"} for form in posts)
     assert shown.related == [("servers", "Stalwart Servers")]
-    (refused,) = [g for legend, g in shown.groups.items() if legend.startswith("Address Books Cisco PDM Does Not Read")]
+    (refused,) = [g for legend, g in shown.groups.items() if legend.startswith("Address Books PDM Does Not Read")]
     assert "writer@example.test" in refused.text and "Écrit" in refused.text and "more rights than reading" in refused.text
-    assert "Cisco PDM may also write there" in refused.text and "mayWrite" not in refused.text  # the rights in words
+    assert "PDM may also write there" in refused.text and "mayWrite" not in refused.text  # the rights in words
     assert "z: " in values["Owners Not Read"] and "broken@example.test" not in grid.text
     assert " style=" not in shown.html
     # How an owner shares a book is in the page's help.
@@ -434,14 +434,14 @@ def test_the_books_page_needs_no_axl(lab):
     assert "Alice Martin" in shown.root.text and shown.status == [("info", texts.READY)]
 
 
-def test_the_books_page_when_stalwart_refuses_cisco_pdm_or_fails(lab):
+def test_the_books_page_when_stalwart_refuses_pdm_or_fails(lab):
     client, state, _, fake = lab
     read_books(state)
     server(state).error, server(state).paused = "HTTP 401", True
     shown = page(client, "/ui/stalwart")
     assert shown.values["Connection"] == views.STALWART_PAUSED.format(name="lab", user=USER)
     assert shown.link(URL) == f"{BASE}/stalwart/servers/lab"  # where to fix it
-    assert "cisco-pdm stalwart reset" not in shown.html
+    assert "voice-pdm stalwart reset" not in shown.html
     server(state).paused = False
     shown = page(client, "/ui/stalwart")
     assert "HTTP 401" in shown.values["Last Error"] and "Alice Martin" in shown.root.text  # the previous read's list

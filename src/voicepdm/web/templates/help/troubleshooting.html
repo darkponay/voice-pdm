@@ -1,0 +1,81 @@
+<h2>Troubleshooting</h2>
+<p>When something is wrong, read the Status box of the page first: it says what, and often what to do. Then look at
+<a href="{{ help_url }}/about">Help > About</a>: Last Successful CUCM Read must be a few minutes old at most.</p>
+
+<h3>On the phones</h3>
+<dl>
+  <dt>A line directory is not in the phone's Directories list</dt>
+  <dd>The directory sync has not written this phone yet, or holds it. On System >
+    <a href="{{ help_url }}/line-services">Directory Sync Jobs</a>, check that processing is started, then click the
+    first Job Id: Held Items says which phones wait, and why.</dd>
+  <dt>An additional directory is not in the list</dt>
+  <dd>The phone is not subscribed to its service, or has not read its subscriptions again. In CUCM: Device > Phone,
+    Subscribe/Unsubscribe Services, then Apply Config. The directory's page lists the subscribed phones, under
+    <a href="{{ help_url }}/shared-directories">Subscriptions in CUCM</a>.</dd>
+  <dt>During an Extension Mobility login, the line directories are missing</dt>
+  <dd>The phone then lists the services of the user's device profile, which PDM does not write. Subscribe the
+    device profile to them in CUCM.</dd>
+  <dt>"Access denied"</dt>
+  <dd>PDM refused the phone. It is not subscribed to the additional directory, or its request does not come from
+    the address CUCM has for it, or it is registered through Expressway. See Check Subscriptions and Phones Through
+    MRA on <a href="{{ help_url }}/phone-settings">Phone Settings</a>. The server's log gives the exact reason.</dd>
+  <dt>"This directory is empty."</dt>
+  <dd>The directory has no source, or its sources give no entry: see <a href="{{ help_url }}/sources">Sources</a>.</dd>
+  <dt>A number does not dial</dt>
+  <dd>CUCM does not route it from this phone. See Dial Format and Outside Prefix on
+    <a href="{{ help_url }}/phone-settings">Phone Settings</a>.</dd>
+</dl>
+
+<h3>CUCM</h3>
+<dl>
+  <dt>"CUCM is not set up yet"</dt>
+  <dd>Set it on Voice Apps Administration, System > <a href="{{ apps_help }}/cucm-settings">CUCM Settings</a>.</dd>
+  <dt>"CUCM refuses the password of the account ... (locked?)"</dt>
+  <dd>The account is locked, or its password changed. PDM waits, then tries again at the time shown, so that
+    CUCM does not lock the account. After a lock, it goes on by itself, once CUCM or an administrator has unlocked the
+    account. For a new password, save it on Voice Apps Administration, System >
+    <a href="{{ apps_help }}/cucm-settings">CUCM Settings</a>.</dd>
+  <dt>"CUCM refuses to write for the account ..."</dt>
+  <dd>In CUCM, give the account's access control group the role Standard AXL API Access.</dd>
+</dl>
+
+<h3>Directory sync</h3>
+<dl>
+  <dt>"Directory sync stopped by Phone Directories Manager at ..."</dt>
+  <dd>The job met something it did not expect, and writes nothing more. Read the reason, check the phone it names,
+    then click Start Processing on System > <a href="{{ help_url }}/line-services">Directory Sync Jobs</a>.</dd>
+  <dt>"... first phone written: ...; check its screen, then Start ..."</dt>
+  <dd>PDM writes one phone of each model alone. Look at its Directories list, then click Start Processing: the
+    rest of the model follows.</dd>
+</dl>
+
+<h3>Sources</h3>
+<dl>
+  <dt>A source is in error</dt>
+  <dd>CUCM or Stalwart could not be read, or a partition, an LDAP directory or an address book is no longer there. The
+    note on the source's page says which, and whether its entries were kept. See
+    <a href="{{ help_url }}/sources">Sources</a>.</dd>
+  <dt>"Stalwart ... refuses PDM's connection"</dt>
+  <dd>Its app password was refused. Save a new one on the server's page: see
+    <a href="{{ help_url }}/stalwart-servers">Stalwart Servers</a>.</dd>
+  <dt>An entry has another name than in the source</dt>
+  <dd>A source above it has the same number, and names it. Change the order with Move Up and Move Down.</dd>
+</dl>
+
+<h3>The pages</h3>
+<dl>
+  <dt>"The common login of this server does not answer"</dt>
+  <dd>The pages cannot be opened, and the phones keep their directories. See
+    <a href="{{ help_url }}/login">Login and Sessions</a>.</dd>
+</dl>
+
+<h3>What needs the server</h3>
+<p>What needs the server itself (its commands, its logs, an installation that fails) is in
+<code>docs/troubleshoot.md</code>, in the repository of PDM (<code>https://github.com/darkponay/voice-pdm</code>).</p>
+
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="{{ help_url }}/line-services">Directory Sync Jobs</a></li>
+  <li><a href="{{ help_url }}/sources">Sources</a></li>
+  <li><a href="{{ help_url }}/phone-settings">Phone Settings</a></li>
+</ul>

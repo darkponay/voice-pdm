@@ -1,28 +1,28 @@
-# Cisco PDM: the bootstrap file, /etc/cisco-pdm/config.toml (or CISCO_PDM_CONFIG / --config).
+# PDM: the bootstrap file, /etc/voice-pdm/config.toml (or VOICE_PDM_CONFIG / --config).
 #
-# It holds only what Cisco PDM needs before its database and its config page exist: where
+# It holds only what PDM needs before its database and its config page exist: where
 # the database is, where the service listens, and the config page's own address.
 # deploy/install.sh writes it for this host from config.example.toml, and never overwrites
-# it afterwards. Edit it by hand only to change the config page's address or where Cisco PDM
-# listens (then: systemctl restart cisco-pdm). A setting of the config page written here
-# is ignored ("cisco-pdm check" and "cisco-pdm settings" name it): set it on the page.
+# it afterwards. Edit it by hand only to change the config page's address or where PDM
+# listens (then: systemctl restart voice-pdm). A setting of the config page written here
+# is ignored ("voice-pdm check" and "voice-pdm settings" name it): set it on the page.
 #
 # Every other setting is set on the config page and kept in the database: System > CUCM Refresh
 # Settings, System > Phone Settings and System > Stalwart Servers. CUCM's address and account, the
-# administrators and the time zone are cisco-apps', the same for every application of the host. No
-# secret file: the passwords are kept in the database too, readable by the cisco-pdm user only.
-# "cisco-pdm settings" lists every setting and where it comes from.
+# administrators and the time zone are voice-apps', the same for every application of the host. No
+# secret file: the passwords are kept in the database too, readable by the voice-pdm user only.
+# "voice-pdm settings" lists every setting and where it comes from.
 
 [database]
 # An absolute path. The database also keeps passwords (the CUCM account's, given by
-# cisco-apps, and the Stalwart app passwords): Cisco PDM makes it readable by its own user only (0600);
+# voice-apps, and the Stalwart app passwords): PDM makes it readable by its own user only (0600);
 # keep its backups as private.
-path = "/var/lib/cisco-pdm/cisco-pdm.db"
+path = "/var/lib/voice-pdm/voice-pdm.db"
 
 [web]
 # The service listens on a Unix socket that only Apache can open (recommended on a shared
 # host: no other local program can pretend to be Apache).
-listen_socket = "/run/cisco-pdm/http.sock"
+listen_socket = "/run/voice-pdm/http.sock"
 # Or, if listen_socket is empty, on this TCP address:
 listen_host = "127.0.0.1"
 listen_port = 8085
@@ -30,5 +30,5 @@ listen_port = 8085
 trusted_proxies = ["127.0.0.1", "::1"]
 # The config page (HTTPS only). Every form's origin is checked against it, and the host's login
 # page is on the same host. Apache sends these pages to the service's /ui/ path (see
-# deploy/apache/cisco-pdm-ssl.conf).
+# deploy/apache/voice-pdm-ssl.conf).
 admin_base_url = "https://svc.example.net/pdm"

@@ -10,12 +10,12 @@ from pathlib import Path
 import pytest
 import uvicorn
 
-from ciscopdm import cli
-from ciscopdm import config as config_mod
-from ciscopdm import server as server_module
-from ciscopdm.config import BOOTSTRAP, PAGE_SETTINGS, ConfigError
-from ciscopdm.server import RESTART_EXIT, State
-from ciscopdm.store import Store, StoreError
+from voicepdm import cli
+from voicepdm import config as config_mod
+from voicepdm import server as server_module
+from voicepdm.config import BOOTSTRAP, PAGE_SETTINGS, ConfigError
+from voicepdm.server import RESTART_EXIT, State
+from voicepdm.store import Store, StoreError
 from tests.conftest import SHARED
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
@@ -29,7 +29,7 @@ def bootstrap(tmp_path):
 admin_base_url = "https://svc.example.test/pdm"
 listen_socket = ""
 [database]
-path = "{(tmp_path / 'cisco-pdm.db').as_posix()}"
+path = "{(tmp_path / 'voice-pdm.db').as_posix()}"
 """, encoding="utf-8")
     return path
 
@@ -54,7 +54,7 @@ def test_settings_come_from_the_database_and_say_where_they_come_from(tmp_path):
 
 
 def test_the_store_keeps_settings_and_secrets_together(tmp_path):
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         store.set_settings({"phones.language": "fr", "cucm.risport_nodes": ["n1"]}, by="axladmin",
                            secrets={"stalwart_lab": "pw"})
@@ -71,7 +71,7 @@ def test_the_store_keeps_settings_and_secrets_together(tmp_path):
 def test_the_effective_configuration_reads_the_database(tmp_path):
     path = bootstrap(tmp_path)
     assert cli.effective_config(path).phones.language == "en"  # no database yet: the defaults
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     store.set_settings({"phones.language": "de"})
     store.close()
     cfg = cli.effective_config(path)
@@ -80,7 +80,7 @@ def test_the_effective_configuration_reads_the_database(tmp_path):
 
 def test_a_restart_asked_for_by_the_config_page(tmp_path):
     cfg = config_mod.load(bootstrap(tmp_path))
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         state = State(cfg, store=store)
         assert state.request_restart() is False  # nothing can restart it here (no serve())
@@ -113,19 +113,19 @@ def serve(tmp_path, monkeypatch, during=lambda state: None):
     return status, built["state"], built["admin"]
 
 
-def test_serve_starts_before_cisco_apps_ever_answered(tmp_path, monkeypatch):
+def test_serve_starts_before_voice_apps_ever_answered(tmp_path, monkeypatch):
     """A new install: no CUCM client yet, the pages and the phone service all the same."""
     status, state, admin = serve(tmp_path, monkeypatch)
     try:
         assert status == 0 and state.axl is None and state.ris is None and admin is not None
-        assert state.apps.key == "cisco-pdm" and state.shared.publisher == ""
+        assert state.apps.key == "voice-pdm" and state.shared.publisher == ""
     finally:
         state.store.close()
 
 
-def test_serve_starts_with_the_settings_cisco_apps_last_gave(tmp_path, monkeypatch):
-    """The phones' data is read from CUCM again after a restart, even if cisco-apps does not answer then."""
-    store = Store(tmp_path / "cisco-pdm.db")
+def test_serve_starts_with_the_settings_voice_apps_last_gave(tmp_path, monkeypatch):
+    """The phones' data is read from CUCM again after a restart, even if voice-apps does not answer then."""
+    store = Store(tmp_path / "voice-pdm.db")
     store.keep_shared_settings(SHARED.dump())
     store.close()
     status, state, _ = serve(tmp_path, monkeypatch, during=lambda state: state.request_restart())
@@ -140,7 +140,7 @@ def test_serve_starts_with_the_settings_cisco_apps_last_gave(tmp_path, monkeypat
 
 
 def test_settings_that_cannot_be_read_any_more_are_asked_again(tmp_path, monkeypatch):
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     store.keep_shared_settings("not what Settings.dump writes")
     store.close()
     status, state, _ = serve(tmp_path, monkeypatch)
@@ -166,6 +166,6 @@ def test_refuse_root_only_for_a_database_of_another_user(tmp_path, monkeypatch):
     real_stat = Path.stat
     monkeypatch.setattr(Path, "stat", lambda self, *a, **k: Stat() if self == owned else real_stat(self, *a, **k))
     with pytest.raises(ConfigError, match="not as root"):
-        cli.refuse_root(owned / "cisco-pdm.db")
-    cli.refuse_root(tmp_path / "missing" / "cisco-pdm.db")  # not there yet: nothing to spoil
+        cli.refuse_root(owned / "voice-pdm.db")
+    cli.refuse_root(tmp_path / "missing" / "voice-pdm.db")  # not there yet: nothing to spoil
     assert time.time() > 0

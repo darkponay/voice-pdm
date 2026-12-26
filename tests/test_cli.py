@@ -3,16 +3,16 @@ import asyncio
 import dataclasses
 from pathlib import Path
 
-from ciscoapps_client.testing import FakeCiscoApps
+from voiceapps_client.testing import FakeVoiceApps
 
-from ciscopdm import cli, config
-from ciscopdm.cucm import linejob, soap
-from ciscopdm.cucm.inventory import load_inventory
+from voicepdm import cli, config
+from voicepdm.cucm import linejob, soap
+from voicepdm.cucm.inventory import load_inventory
 from tests.conftest import SHARED
 from tests.test_inventory import FakeAxl
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
-# The settings the tests' Cisco PDM has on its config page (the database's): the example file
+# The settings the tests' PDM has on its config page (the database's): the example file
 # holds only the bootstrap settings.
 EXAMPLE_SETTINGS = {
     "web.phone_base_url": "http://svc.example.net/pdm",
@@ -30,7 +30,7 @@ class FakeContext(cli.Context):
         self._axl = FakeAxl()
         self._ris = FailingRis()
         self._shared = SHARED  # CUCM is the fake one: set up
-        self.fake = FakeCiscoApps("cisco-pdm", password=True)  # the common login, as `check` asks it
+        self.fake = FakeVoiceApps("voice-pdm", password=True)  # the common login, as `check` asks it
         self._apps = self.fake.client()
         self._db = db
         # The local service's /health (never asked for real): running with the saved settings.

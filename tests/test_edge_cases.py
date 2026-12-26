@@ -2,9 +2,9 @@
 
 import pytest
 
-from ciscopdm.contacts import Contact, contact_number, fold
-from ciscopdm.phone.index import build_index
-from ciscopdm.sources.csvfile import parse_csv
+from voicepdm.contacts import Contact, contact_number, fold
+from voicepdm.phone.index import build_index
+from voicepdm.sources.csvfile import parse_csv
 
 
 @pytest.mark.parametrize(

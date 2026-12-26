@@ -15,18 +15,18 @@ import time
 from datetime import UTC, datetime
 
 import pytest
-from ciscoapps_client import pages, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import pages, texts
+from voiceapps_client.reading import read
 
-from ciscopdm import store
-from ciscopdm.cucm import lineapply, linejob, soap
-from ciscopdm.cucm.axl import PhoneEntry
-from ciscopdm.cucm.lineapply import PROFILE, Hold, lock_path
-from ciscopdm.cucm.linejob import JOB, LIMIT, Sightings
-from ciscopdm.cucm.services import line_service_url
-from ciscopdm.filelock import FileLock
-from ciscopdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LinePass
-from ciscopdm.web import linejob as page_module
+from voicepdm import store
+from voicepdm.cucm import lineapply, linejob, soap
+from voicepdm.cucm.axl import PhoneEntry
+from voicepdm.cucm.lineapply import PROFILE, Hold, lock_path
+from voicepdm.cucm.linejob import JOB, LIMIT, Sightings
+from voicepdm.cucm.services import line_service_url
+from voicepdm.filelock import FileLock
+from voicepdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LinePass
+from voicepdm.web import linejob as page_module
 from tests.test_lineapply import PhoneAxl, X, Y, on, plan_of
 from tests.test_lineservices import U5, U6, U7, U8, own_row, own_sub
 from tests.test_services import build_services
@@ -112,7 +112,7 @@ class Ris:
 
 
 def runnable(state, fake=None):
-    """A service whose job can run: AXL on PhoneAxl, a RisPort client, a Cisco PDM Address for Phones."""
+    """A service whose job can run: AXL on PhoneAxl, a RisPort client, a PDM Address for Phones."""
     fake = fake or PhoneAxl()
     state.axl, state.ris = fake.client, Ris()
     state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web,
@@ -214,8 +214,8 @@ def test_an_enabled_job_shows_stop_processing_pending_its_next_run_and_no_last_u
 def test_the_pages_need_a_session_an_admin_and_https_and_a_get_changes_nothing(web):  # noqa: F811
     client, state, *_ = web
     for path in (PAGE, NEXT_PAGE):
-        assert client.get(path).headers["location"] == "https://testserver/?app=cisco-pdm"
-        assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
+        assert client.get(path).headers["location"] == "https://testserver/?app=voice-pdm"
+        assert client.get(path, headers={"X-Voice-Pdm-Https": ""}).status_code == 403
     login(client)
     for path in (PAGE, NEXT_PAGE, f"{PAGE}?select=all"):
         assert client.get(path).status_code == 200
@@ -386,7 +386,7 @@ def test_a_braked_or_failed_runs_page_says_why_from_the_jobs_state_while_it_hold
     run(state.reload_line_state())
     box = status_box(page(client, f"{JOB_PAGE}?id=2"))
     assert ("Job 2 ended Braked: the job stopped itself during this run (a brake); its reason is in the journal "
-            "(journalctl -u cisco-pdm).") in box and REASON not in box
+            "(journalctl -u voice-pdm).") in box and REASON not in box
 
 
 @pytest.mark.parametrize("asked, why", [
@@ -434,7 +434,7 @@ def test_no_page_names_a_label_a_copy_name_or_a_service_name_whatever_the_holds_
     shown = page(client, f"{JOB_PAGE}?id=2")  # the job not executed yet: what it will meet
     held = " ".join(lines_of(shown, "Held Items"))
     assert "stale copy of service 88888888: Update Subscriptions on it in CUCM first" in held
-    assert f"service {U6[:8]}: a second service of Cisco PDM's for {Y}, kept" in held
+    assert f"service {U6[:8]}: a second service of PDM's for {Y}, kept" in held
     assert f"its service {U7[:8]} points to another host" in held
     assert f"{SEP[5]}: its write got a SOAP fault (duplicate value)" in held
     assert "CucmFault: Item not valid" in " ".join(lines_of(shown, "Last Error"))
@@ -502,13 +502,13 @@ def test_a_brake_shows_in_both_status_boxes_with_its_reason_and_the_other_pages_
     login(client)
     state.store.stop_line_job(LINE_BY_PDM, REASON, now=time.time() - 600)
     run(state.reload_line_state())
+    stopped = re.compile(rf"Stopped by Phone Directories Manager on .*: {re.escape(REASON)}\.")
     for path in (PAGE, NEXT_PAGE):
         shown = page(client, path)
-        assert [kind for kind, line in shown.status
-                if re.fullmatch(rf"Stopped by Cisco PDM on .*: {re.escape(REASON)}\.", line)] == ["warning"], path
+        assert [kind for kind, line in shown.status if stopped.fullmatch(line)] == ["warning"], path
         assert status_box(shown).count(REASON) == 1  # the other pages' warning: here, said once
     (other,) = [line for kind, line in page(client, "/ui/n/").status if kind == "warning"]
-    assert "Directory sync stopped by Cisco PDM" in other
+    assert "Directory sync stopped by Phone Directories Manager" in other
     assert f"{REASON}. See System > Directory Sync Jobs (Find and List Jobs), then Start Processing." in other
 
 
@@ -552,7 +552,7 @@ def test_the_status_box_tells_of_a_model_to_check_and_of_a_write_a_restart_cut(w
     for path in (PAGE, NEXT_PAGE):
         box = status_box(page(client, path))
         assert "Cisco 7925 SCCP: first phone written: SEP000000000005; check its screen, then Start" in box
-        assert f"A write that a restart of Cisco PDM cut is not settled yet ({SEP[8]}, " in box
+        assert f"A write that a restart of PDM cut is not settled yet ({SEP[8]}, " in box
         assert f"{linejob.SETTLED_AT_START}." in box
 
 
@@ -616,26 +616,27 @@ def test_the_actions_are_for_admins_only(web, action):  # noqa: F811
     before = state.store.line_job()
     # Without a session: to the login page, nothing done.
     assert client.post(PAGE, data={"action": action, "selected": "1"}, headers=ORIGIN).headers["location"] == (
-        "https://testserver/?app=cisco-pdm")
+        "https://testserver/?app=voice-pdm")
     login(client)
     csrf, token = csrf_of(admin), new_form(admin)
     fake.not_admin.add(ADMIN)  # no longer an administrator of CUCM
     refused = client.post(PAGE, data={"csrf": csrf, "form": token, "action": action, "selected": "1"}, headers=ORIGIN)
-    assert refused.headers["location"] == "https://testserver/?app=cisco-pdm&ended=1"
+    assert refused.headers["location"] == "https://testserver/?app=voice-pdm&ended=1"
     assert state.store.line_job() == before
     assert state.line_job is None or not (state.line_job.halted or state.line_job.wake.is_set())
 
 
-def test_a_user_id_named_as_cisco_pdm_names_itself_is_refused(web):  # noqa: F811
+def test_a_user_id_named_as_pdm_names_itself_is_refused(web):  # noqa: F811
     client, state, _, admin = web
     runnable(state)
     assert login(client, "install", kind="app").status_code == 200
     for action in ("start", "stop", "activate"):
         assert post(client, admin, action=action, selected="1").headers["location"] == LOCATION
-        assert "Your user ID install is a name Cisco PDM gives itself on this page" in status_box(page(client))
+        assert "Your user ID install is a name PDM gives itself on this page" in status_box(page(client))
     found = state.store.line_job()
     assert (found.state, found.changed_by, found.activated_by) == (store.LINE_STOPPED, LINE_BY_INSTALL, None)
     assert state.line_job is None or not state.line_job.halted
+    assert page_module.RESERVED == {"install", "phone directories manager"}  # not "pdm": an admin may have this user ID
 
 
 # ----- Start Processing and Stop Processing: one click each -----
@@ -653,7 +654,7 @@ def test_start_processing_starts_the_job_in_one_click_and_stop_processing_stops_
                                                                    state.line_installation())
     assert state.store.line_holds() == [] and state.line_services().wake.is_set()
     shown = page(client)
-    assert (f"Processing started by {ADMIN}: Cisco PDM syncs the line directories to CUCM by itself again, every 10 "
+    assert (f"Processing started by {ADMIN}: PDM syncs the line directories to CUCM by itself again, every 10 "
             "minutes; the first pass begins now.") in status_box(shown)
     assert shown.rows[0][4:] == ["Pending", ""] and "Stop Processing" in shown.toolbar
     post(client, admin, action="start")  # a double submit, or a page shown before
@@ -677,7 +678,7 @@ def test_start_processing_is_refused_with_its_reason(web):  # noqa: F811
     client, state, _, admin = web
     login(client)
     post(client, admin, action="start")  # no AXL here
-    assert "CUCM is not set up yet in Cisco Apps Administration: the job was not started." in status_box(page(client))
+    assert "CUCM is not set up yet in Voice Apps Administration: the job was not started." in status_box(page(client))
     runnable(state)
     job = state.line_services()
     job.running, job.writing = True, "SEP000000000003"
@@ -890,7 +891,7 @@ def test_the_long_times_are_in_cucms_order_in_24_hour_time_with_the_month_in_eng
 def test_each_executed_job_shows_when_it_was_submitted_and_one_stored_before_its_launch(web):  # noqa: F811
     """An executed job's Submit Date Time is the one its run stored (a pass of the job by itself: when it
     was scheduled; one asked by Activate Selected: when it was asked; a command-line run: when the
-    command started; a write settled: when Cisco PDM started), its Scheduled Date Time its launch; a
+    command started; a write settled: when PDM started), its Scheduled Date Time its launch; a
     run stored before migration 18 has no submit time: its launch shows."""
     client, state, _, admin = web
     login(client)
@@ -900,7 +901,7 @@ def test_each_executed_job_shows_when_it_was_submitted_and_one_stored_before_its
         ("pass", now - 4000, now - 4600, None),  # scheduled at the end of the pass before
         ("pass", now - 3000, now - 3002, ADMIN),  # asked by Activate Selected
         ("apply", now - 2000, now - 2040, "root"),  # the command started 40 s before its writes
-        ("settle", now - 1000, now - 1020, None),  # Cisco PDM started
+        ("settle", now - 1000, now - 1020, None),  # PDM started
     ]
     for kind, launched, submitted, who in runs:
         state.store.add_line_run(kind, launched, "Success", total=1, who=who, ended=launched + 5, submitted=submitted)
@@ -919,7 +920,7 @@ def test_each_executed_job_shows_when_it_was_submitted_and_one_stored_before_its
 
 def test_the_job_not_executed_yet_is_submitted_when_it_was_queued_and_has_no_last_user(web):  # noqa: F811
     """The row not executed yet, whatever its status, has no Last User until it ran (the user's choice).
-    Submitted: a write a restart cut, being settled, when Cisco PDM started; on hold with no pass
+    Submitted: a write a restart cut, being settled, when PDM started; on hold with no pass
     asked, nothing is queued: no time."""
     client, state, _, admin = web
     login(client)
@@ -953,7 +954,7 @@ def test_the_frequency_and_the_texts_follow_the_directory_sync_interval(web, min
     state.cfg = dataclasses.replace(state.cfg, phones=dataclasses.replace(state.cfg.phones, line_sync_minutes=minutes))
     state.store.add_line_run("pass", time.time() - 60, "Success", total=1)  # Job 1: a pass of the job by itself
     post(client, admin, action="start")
-    assert (f"Processing started by {ADMIN}: Cisco PDM syncs the line directories to CUCM by itself again, {every}; "
+    assert (f"Processing started by {ADMIN}: PDM syncs the line directories to CUCM by itself again, {every}; "
             "the first pass begins now.") in status_box(page(client))
     assert state.line_services().interval == minutes * 60
     for job in (1, 2):
@@ -969,7 +970,7 @@ def test_the_frequency_and_the_texts_follow_the_directory_sync_interval(web, min
 
 
 def test_the_toolbars_icons_are_ccmadmins_public_theme():
-    # CUCM's images are cisco-apps' copies of the publisher's public files (ccmadmin's theme VtgBlaf for
+    # CUCM's images are voice-apps' copies of the publisher's public files (ccmadmin's theme VtgBlaf for
     # these four), served by Apache: the library's sheet names the ones the pages use.
     for name in ("RowSelectAll24.gif", "Unlock24.gif", "Play24.gif", "Stop24.gif"):
         assert name in pages.images()

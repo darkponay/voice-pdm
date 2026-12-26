@@ -5,8 +5,8 @@ import dataclasses
 import logging
 import time
 
-from ciscopdm import cli
-from ciscopdm.cucm.services import build_services, line_service_url, service_url
+from voicepdm import cli
+from voicepdm.cucm.services import build_services, line_service_url, service_url
 from tests.conftest import K1, K2
 from tests.test_access import CONTROLLED_ROWS, ROWS
 from tests.test_inventory import build_inventory, em_row
@@ -25,14 +25,14 @@ def rows(key, *devices, enterprise=False, enabled=True, profiles=(), uuid=U1, ur
 
 
 def publish(state, key, *devices, now=None, **kw):
-    """CUCM's services and subscriptions, as Cisco PDM last read them."""
+    """CUCM's services and subscriptions, as PDM last read them."""
     state.services = build_services(*rows(key, *devices, **kw), now=now)
     return state.services
 
 
 def shared(state, label="Urgences"):
     key = state.store.add_shared(label)
-    from ciscopdm.contacts import Contact
+    from voicepdm.contacts import Contact
 
     state.store.add_source(key, "manual", "Liste", contacts=[Contact("SAMU", "15", False)])
     state.index = state._build_index()
@@ -114,7 +114,7 @@ def test_line_directories_do_not_depend_on_subscriptions(state):  # noqa: F811
 
 
 class SubscriptionsAxl:
-    """CUCM, where the phone gets subscribed after Cisco PDM's last read."""
+    """CUCM, where the phone gets subscribed after PDM's last read."""
 
     def __init__(self, key):
         self.key, self.subscribed, self.profiles, self.reads = key, (), (), 0
@@ -135,7 +135,7 @@ class SubscriptionsAxl:
         return []
 
 
-def test_a_refused_phone_makes_cisco_pdm_read_the_subscriptions_again(state):  # noqa: F811
+def test_a_refused_phone_makes_pdm_read_the_subscriptions_again(state):  # noqa: F811
     key = shared(state)
     state.axl = SubscriptionsAxl(key)
     publish(state, key)  # read before the CUCM admin subscribed the phone
@@ -152,7 +152,7 @@ def test_a_refused_phone_makes_cisco_pdm_read_the_subscriptions_again(state):  #
 
 
 def test_a_login_or_logout_since_the_inventory_is_read_again_on_a_refusal(state):  # noqa: F811
-    from ciscopdm.cucm import soap
+    from voicepdm.cucm import soap
 
     key = shared(state)
     em = [em_row(PHONE, "dlee", 1, "2102", "+33140000102", profile="UDP_dlee")]
@@ -181,7 +181,7 @@ def test_a_login_or_logout_since_the_inventory_is_read_again_on_a_refusal(state)
 
 
 def test_a_slow_cucm_does_not_hold_the_phone(state, monkeypatch):  # noqa: F811
-    from ciscopdm import server
+    from voicepdm import server
 
     key = shared(state)
     publish(state, key)
@@ -201,18 +201,18 @@ def test_a_slow_cucm_does_not_hold_the_phone(state, monkeypatch):  # noqa: F811
 
 
 def test_the_directory_page_says_who_may_open_it(tmp_path):
-    from ciscoapps_client.testing import FakeCiscoApps
+    from voiceapps_client.testing import FakeVoiceApps
 
-    from ciscopdm.web.views import AdminViews
+    from voicepdm.web.views import AdminViews
     from tests.test_web import browser, login, page, web_state
 
-    fake = FakeCiscoApps("cisco-pdm")
+    fake = FakeVoiceApps("voice-pdm")
     state = web_state(tmp_path, fake)
     client = browser(state, AdminViews(state), fake)
     key = shared(state)
     publish(state, key, PHONE)
     login(client)
-    assert page(client, f"/ui/s/{key}").values["Opened By"] == "these phones only: Cisco PDM refuses the others"
+    assert page(client, f"/ui/s/{key}").values["Opened By"] == "these phones only: PDM refuses the others"
     assert "when a phone is refused, at most once a minute" in page(client, "/ui/help/shared-directories").root.text
     state.cfg = dataclasses.replace(state.cfg, phones=dataclasses.replace(state.cfg.phones, check_subscriptions=False))
     opened = page(client, f"/ui/s/{key}").values["Opened By"]
@@ -279,7 +279,7 @@ def test_an_additional_directory_is_not_held_up_by_the_line_gates_read_of_the_lo
     """A hot-desk phone: logins read since the inventory say UDP_dlee is on it, and CUCM cannot be
     read now. Its additional directory still follows the subscriptions as last read (the line gate's
     re-read is for the lines, not for this)."""
-    from ciscopdm.cucm import soap
+    from voicepdm.cucm import soap
 
     key = shared(state)
     state.inventory = build_inventory(ROWS, CONTROLLED_ROWS, "FR", (), now=time.time() - 100)

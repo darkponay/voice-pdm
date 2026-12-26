@@ -16,10 +16,10 @@ from dataclasses import dataclass, replace
 
 import pytest
 
-from ciscopdm import cli, config, store
-from ciscopdm.cucm import lineapply, linejob, lineservices, soap
-from ciscopdm.cucm.axl import AxlClient, PhoneEntry
-from ciscopdm.cucm.lineapply import (
+from voicepdm import cli, config, store
+from voicepdm.cucm import lineapply, linejob, lineservices, soap
+from voicepdm.cucm.axl import AxlClient, PhoneEntry
+from voicepdm.cucm.lineapply import (
     ADD,
     AS_WANTED,
     ASKED,
@@ -75,7 +75,7 @@ from ciscopdm.cucm.lineapply import (
     Stop,
     WriteItem,
 )
-from ciscopdm.cucm.linejob import (
+from voicepdm.cucm.linejob import (
     BLIND_WINDOW_SECONDS,
     BRAKE_RETRY_SECONDS,
     CRASHED_TWICE,
@@ -146,11 +146,11 @@ from ciscopdm.cucm.linejob import (
     wall_time,
     written_phones,
 )
-from ciscopdm.cucm.linejob import Job, pass_summary, refusal_reason
-from ciscopdm.cucm.lineservices import KeptExtra, wanted_service
-from ciscopdm.cucm.services import build_services, line_service_url
-from ciscopdm.filelock import FileLock
-from ciscopdm.store import LineHold, LineInFlight, LinePass, LineWrite, Store, StoreError
+from voicepdm.cucm.linejob import Job, pass_summary, refusal_reason
+from voicepdm.cucm.lineservices import KeptExtra, wanted_service
+from voicepdm.cucm.services import build_services, line_service_url
+from voicepdm.filelock import FileLock
+from voicepdm.store import LineHold, LineInFlight, LinePass, LineWrite, Store, StoreError
 from tests.test_lineapply import (
     MENU,
     TRIED,
@@ -179,7 +179,7 @@ MINUTE, HOUR, DAY = 60, 3600, 86400
 INTERVAL = config.LINE_SYNC_MINUTES_DEFAULT * MINUTE  # the job's interval by default (phones.line_sync_minutes)
 SEP1, SEP2, SEP3, SEP4, SEP99 = (f"SEP0000000000{i:02d}" for i in (1, 2, 3, 4, 99))
 CLI = "command line (admin)"
-LIMITED = ("written 2 times in 24 hours (the limit on System > Phone Settings): something undoes Cisco PDM's "
+LIMITED = ("written 2 times in 24 hours (the limit on System > Phone Settings): something undoes PDM's "
            "writes (Self Care, a change in CUCM, a directory renamed again, or a bug)")
 NAME = "Élodie Cœur"  # a directory's label: a person's name, in service names and copy names
 
@@ -393,7 +393,7 @@ def test_the_holds_until_the_next_start_fit_line_hold_and_read_back_the_same(tmp
              fault_hold(faulted(REMOVE, number=Z, service=U8)),
              Hold(MODEL_WAITS, "first phone written: SEP000000000003; check its screen, then Start", model="Cisco 7925",
                   protocol="SCCP")]
-    db = store.Store(tmp_path / "cisco-pdm.db")
+    db = store.Store(tmp_path / "voice-pdm.db")
     try:
         for i, hold in enumerate(holds):
             db.add_line_hold(**line_hold_fields(hold), now=T + i)
@@ -479,7 +479,7 @@ def test_a_pass_whose_reads_fail_changes_nothing_and_a_start_or_a_restart_starts
     # The pass at 1200 failed its reads: it never calls see(), so the counts stay.
     selection, _ = a_pass(seen, plan, services, 1800)
     assert what(selection)["phones"] == {SEP1: [(UNSUBSCRIBE, Y)]}
-    for start in (seen.clear, None):  # a Start; a restart of Cisco PDM (a new memory)
+    for start in (seen.clear, None):  # a Start; a restart of PDM (a new memory)
         fresh = seen if start else Sightings()
         if start:
             start()
@@ -540,7 +540,7 @@ def test_a_duplicate_service_and_its_rows_wait_for_their_passes_too():
         assert selection.empty
         assert [w.hold.line() for w in holds.waiting] == [
             f"{SEP1}: unsubscribe from {X} (service {U6[:8]}): seen in {k} of 3 passes",
-            f"service {U6[:8]}: to remove (a second service of Cisco PDM's for {X}): seen in {k} of 3 passes"]
+            f"service {U6[:8]}: to remove (a second service of PDM's for {X}): seen in {k} of 3 passes"]
     selection, _ = a_pass(seen, plan, services, 1200, labels={})
     assert what(selection) == {"adds": [], "updates": [], "removals": [U6], "phones": {SEP1: [(UNSUBSCRIBE, X)]}}
 
@@ -630,7 +630,7 @@ def test_a_phones_change_written_and_checked_then_planned_again_brakes():
     selection = choose(plan, services, labels=labels)
     assert what(selection)["phones"] == {SEP1: [(REWRITE, X)]}
     done = [phone_done(SEP1)]
-    assert converges(selection, done, plan, labels) == f"Cisco PDM's plan does not converge on {SEP1} {NOT_CONVERGING}"
+    assert converges(selection, done, plan, labels) == f"PDM's plan does not converge on {SEP1} {NOT_CONVERGING}"
     fixed = build_services([own_row(U5, X, "Bureau")], [own_sub(U5, SEP1, X, "Bureau")], now=0)
     assert converges(selection, done, plan_of(rows, fixed, labels), labels) is None
     # The label renamed during the pass: a new change, not the same one planned again.
@@ -648,12 +648,12 @@ def test_a_subscription_then_a_rewrite_to_the_same_names_is_the_same_change_plan
     done = [ItemResult(WriteItem(ADD, number=X, service=U7), DONE), phone_done(SEP1)]
     seen_other = build_services([own_row(U7, X)], [own_sub(U7, SEP1, X, "Autre")], now=0)  # SQL's view differs
     assert converges(selection, done, plan_of(rows, seen_other)) == (
-        f"Cisco PDM's plan does not converge on {SEP1} {NOT_CONVERGING}")
+        f"PDM's plan does not converge on {SEP1} {NOT_CONVERGING}")
     assert converges(selection, done, plan_of(rows, build_services([own_row(U7, X)], [own_sub(U7, SEP1, X)], now=0))) \
         is None
     # The add planned again (its service not read): the number and its phone.
     assert converges(selection, done, plan) == (
-        f"Cisco PDM's plan does not converge on {X} (and 1 more) {NOT_CONVERGING}")
+        f"PDM's plan does not converge on {X} (and 1 more) {NOT_CONVERGING}")
 
 
 def test_a_service_update_or_removal_written_and_planned_again_brakes():
@@ -664,13 +664,13 @@ def test_a_service_update_or_removal_written_and_planned_again_brakes():
     assert what(selection)["updates"] == [Z]
     updated = [ItemResult(WriteItem(UPDATE, number=Z, service=U8), DONE)]
     assert converges(selection, updated, plan, {Z: "Nouveau"}) == (
-        f"Cisco PDM's plan does not converge on service {U8[:8]} {NOT_CONVERGING}")
+        f"PDM's plan does not converge on service {U8[:8]} {NOT_CONVERGING}")
     assert converges(selection, updated, plan_of(rows, services, {Z: "Encore"}), {Z: "Encore"}) is None
     gone = plan_of(on(SEP1, X), build_services([own_row(U8, Z)], [], now=0))
     removed = [ItemResult(WriteItem(REMOVE, number=Z, service=U8), DONE)]
     assert [r.service.uuid for r in gone.remove] == [U8]
     assert converges(choose(gone), removed, gone) == (
-        f"Cisco PDM's plan does not converge on service {U8[:8]} {NOT_CONVERGING}")
+        f"PDM's plan does not converge on service {U8[:8]} {NOT_CONVERGING}")
     assert converges(choose(gone), removed, plan_of(on(SEP1, X))) is None
 
 
@@ -723,10 +723,10 @@ def test_no_reason_of_the_job_names_a_service_a_label_or_a_copy_name():
     assert plan.kept_extras == (KeptExtra(Y, U6, U5, 1),) and [s.uuid for s in plan.other_host] == [U7]
     assert any(NAME in text for text in plan.held)  # the planner's note quotes it: the job never copies it
     kept = kept_extra_holds(plan)
-    assert [h.line() for h in kept] == [f"service {U6[:8]}: a second service of Cisco PDM's for {Y}, kept: 1 Service "
+    assert [h.line() for h in kept] == [f"service {U6[:8]}: a second service of PDM's for {Y}, kept: 1 Service "
                                         f"URL button uses it (bind it to service {U5[:8]} in CUCM first)"]
     assert [h.line() for h in other_host_holds(plan)] == [
-        f"{X}: its service {U7[:8]} points to another host than web.phone_base_url (another Cisco PDM, or a changed "
+        f"{X}: its service {U7[:8]} points to another host than web.phone_base_url (another PDM, or a changed "
         "base URL?): held with its phones"]
     stale = lineapply.stale_hold(SEP1, lineapply.PhoneEntry(U8, NAME, NAME, "http://old.example/x", 0), {U8: None})
     holds = [*kept, *other_host_holds(plan), *(w.hold for w in waiting_removals(plan, Sightings())), stale,
@@ -758,7 +758,7 @@ def test_a_number_whose_own_service_points_to_another_host_is_held_with_its_phon
 def test_kept_extras_say_how_many_buttons_use_them():
     plan = replace(plan_of(on(SEP1, Y)), kept_extras=(KeptExtra(Y, U6, U5, 3),))
     assert [h.reason for h in kept_extra_holds(plan)] == [
-        f"a second service of Cisco PDM's for {Y}, kept: 3 Service URL buttons use it (bind them to service "
+        f"a second service of PDM's for {Y}, kept: 3 Service URL buttons use it (bind them to service "
         f"{U5[:8]} in CUCM first)"]
 
 
@@ -894,7 +894,7 @@ def test_a_second_record_left_by_a_crash_within_24_hours_brakes():
     assert not crashed_twice(None, T)
     assert crashed_twice(T - DAY + 1, T) and not crashed_twice(T - DAY, T)
     assert crashed_twice(T + 10, T)  # the clock stepped back: the safe side
-    assert CRASHED_TWICE == "Cisco PDM restarted during a write twice in 24 hours"
+    assert CRASHED_TWICE == "PDM restarted during a write twice in 24 hours"
 
 
 def test_a_heartbeat_older_than_24_hours_is_the_same_problem_at_service_start_and_at_a_turn():
@@ -909,9 +909,9 @@ def test_a_heartbeat_older_than_24_hours_is_the_same_problem_at_service_start_an
 def test_a_write_cut_by_a_restart_that_does_not_settle_is_named_by_its_device_number_and_uuid():
     why = "getPhone gives neither its before list nor the sent one"
     assert unsettled_reason(LineInFlight(1, PHONE_WRITE, T, device=SEP1), why) == (
-        f"{SEP1}: its write cut by a restart of Cisco PDM does not settle ({why})")
+        f"{SEP1}: its write cut by a restart of PDM does not settle ({why})")
     assert unsettled_reason(LineInFlight(2, ADD, T, number=X), "2 services have its description") == (
-        f"{X}: its service add cut by a restart of Cisco PDM does not settle (2 services have its description)")
+        f"{X}: its service add cut by a restart of PDM does not settle (2 services have its description)")
     assert unsettled_reason(LineInFlight(3, UPDATE, T, number=Z, service=U8), "the plan").startswith(
         f"{Z} service {U8[:8]}: its service update cut")
 
@@ -1079,7 +1079,7 @@ def subscribers(count, *, unregistered=(), first=0, how=None):
 def job_config(tmp_path, **phones):
     """The running config the job is given: the planner's settings, and phones.* as given."""
     path = tmp_path / "c.toml"
-    path.write_text(f'[database]\npath = "{(tmp_path / "cisco-pdm.db").as_posix()}"\n', encoding="utf-8")
+    path.write_text(f'[database]\npath = "{(tmp_path / "voice-pdm.db").as_posix()}"\n', encoding="utf-8")
     cfg = config.load(path, {"web.phone_base_url": URL, "general.default_region": "FR"})
     return replace(cfg, phones=replace(cfg.phones, **phones)) if phones else cfg
 
@@ -1120,7 +1120,7 @@ def make_scene(tmp_path):
     def make(fake, ris=None, *, started=True, tried=TRIED, labels=None, phones=None, **kw):
         ris = ris or FakeRis(FakeClock())
         fake.on_restart = ris.restart
-        db = Store(tmp_path / "cisco-pdm.db")
+        db = Store(tmp_path / "voice-pdm.db")
         stores.append(db)
         for number_, label in (labels or {}).items():
             db.set_label(number_, label)
@@ -1227,7 +1227,7 @@ PLAN_READS = ["carriers", "products", "services", "subscriptions", "subscription
 
 
 def test_a_pass_reads_afresh_writes_each_phone_and_stores_its_rows_and_its_summary(make_scene, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     (chained,) = drive(scene, scene.job.turn)
@@ -1256,7 +1256,7 @@ def test_a_pass_reads_afresh_writes_each_phone_and_stores_its_rows_and_its_summa
 
 def test_nothing_is_read_while_the_job_is_stopped_here_or_in_the_database_or_a_command_line_run_writes(make_scene,
                                                                                                          caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = subscribers(1)
     scene = make_scene(fake, ris, started=False)  # as installed: Stopped by "install"
     lock = FileLock(lineapply.lock_path(scene.store.path))
@@ -1303,7 +1303,7 @@ def test_a_job_without_cucm_or_a_base_url_never_runs(make_scene, change):
 def test_the_next_pass_comes_600_s_after_one_ends_and_at_once_after_one_that_ended_on_its_cap(make_scene, monkeypatch):
     """No limit: 5 phone writes with a cap of 2 go 2, 2, then 1, the passes chained at once
     with nothing asked; then the loop waits the full interval. next_pass_at (a wall time) and
-    running_since are stored for the page and `cisco-pdm check`."""
+    running_since are stored for the page and `voice-pdm check`."""
     monkeypatch.setattr(lineservices, "MAX_WRITES_PER_PASS", 2)
     fake, ris = subscribers(5)
     scene = make_scene(fake, ris)
@@ -1485,7 +1485,7 @@ def test_two_records_marked_at_a_shutdown_never_brake_and_two_left_by_a_crash_wi
         return marked
 
     for i, marks in enumerate((first, second)):
-        if i:  # a restart of Cisco PDM: a new job on the same database, which counts the record left
+        if i:  # a restart of PDM: a new job on the same database, which counts the record left
             scene.job = Job(axl=fake.client, ris=ris, store=scene.store, cfg=scene.job.cfg, clock=ris.clock,
                             wall=scene.wall, sleep=ris.clock.sleep)
             asyncio.run(scene.job.note_restart())
@@ -1588,7 +1588,7 @@ def test_no_record_is_stored_once_the_shutdown_began(make_scene):
     fake, ris = subscribers(1)
     scene = make_scene(fake, ris)
     scene.job._shutdown()
-    with pytest.raises(StoreError, match="Cisco PDM is shutting down"):
+    with pytest.raises(StoreError, match="PDM is shutting down"):
         scene.job._record(WriteItem(PHONE_WRITE, device=phone_name(0)), None, scene.wall())
     assert writes_of(scene) == [] and scene.store.line_job().in_flight is None
 
@@ -1601,7 +1601,7 @@ def test_a_write_cut_by_a_restart_that_cannot_be_checked_at_start_brakes(make_sc
     monkeypatch.setattr(scene.store, what, failing)
     asyncio.run(scene.job.note_restart())
     monkeypatch.undo()
-    braked(scene, "whether a restart of Cisco PDM cut a write could not be checked (OperationalError): see the "
+    braked(scene, "whether a restart of PDM cut a write could not be checked (OperationalError): see the "
                   "journal, then Start")
 
 
@@ -1617,7 +1617,7 @@ def test_a_write_found_in_flight_when_a_pass_begins_brakes_and_is_cleared_so_the
           scene.job.turn)
     assert fake.posts == [] and scene.store.line_job().in_flight is None
     state = scene.store.line_job()
-    assert state.braked and state.reason.startswith(f"{phone_name(0)}: its write cut by a restart of Cisco PDM does "
+    assert state.braked and state.reason.startswith(f"{phone_name(0)}: its write cut by a restart of PDM does "
                                                     "not settle (")
     assert writes_of(scene) == [(JOB, PHONE_WRITE, phone_name(0), "not settled after a restart")]
     scene.start()
@@ -1646,7 +1646,7 @@ NOT_BACK_REASON = f"{phone_name(0)} not registered again within 3 minutes: check
                  f"{phone_name(0)} registered, with no newer TimeStamp within 3 minutes (no restart seen): check it "
                  "before any other run", id="no restart seen"),
     pytest.param(lambda fake, ris: fake.inject("updatePhone", "401"),
-                 f"phone {phone_name(0)}: CUCM refused Cisco PDM's password (HTTP 401): nothing more is sent",
+                 f"phone {phone_name(0)}: CUCM refused PDM's password (HTTP 401): nothing more is sent",
                  id="refused"),
     pytest.param(lambda fake, ris: fake.inject("getPhone", "fault", call=3),
                  f"phone {phone_name(0)} written, not checked: the read-back failed (Item not valid: The specified IP "
@@ -1660,7 +1660,7 @@ def test_a_surprise_brakes_the_job_nothing_more_is_sent_and_no_pass_reads_until_
     drive(scene, scene.job.turn)
     braked(scene, reason)
     assert scene.kinds("updatePhone") == 1
-    assert f"line services: stopped by Cisco PDM: {reason}" in caplog.text
+    assert f"line services: stopped by PDM: {reason}" in caplog.text
     assert scene.store.line_job().in_flight is None  # the write settled, whatever its outcome
     fake.posts.clear()
     drive(scene, scene.job.turn)
@@ -1737,7 +1737,7 @@ def test_a_change_written_and_checked_then_planned_again_by_the_end_of_pass_plan
     fake.hook("carriers", undo, call=2)
     scene = make_scene(fake, ris)
     drive(scene, scene.job.turn)
-    braked(scene, f"Cisco PDM's plan does not converge on {phone_name(0)} (a bug): a change written and checked in the "
+    braked(scene, f"PDM's plan does not converge on {phone_name(0)} (a bug): a change written and checked in the "
                   "pass is planned again")
 
 
@@ -1880,7 +1880,7 @@ def test_a_command_line_write_spaces_the_jobs_write_of_that_phone_and_never_coun
 ])
 def test_a_wall_clock_stepped_forward_more_than_24_hours_while_the_job_runs_brakes_before_anything_is_read(
         make_scene, step, brakes, phones):
-    """Section 7: a step forward of more than 24 hours stops the job, also while Cisco PDM runs:
+    """Section 7: a step forward of more than 24 hours stops the job, also while PDM runs:
     else every row of the write log would look older than 24 hours, the next record would prune
     them, and a phone written minutes ago would be written again at once, then N more times. A
     smaller step, or one back, only makes a hold a little shorter or longer (accepted): no brake,
@@ -2178,7 +2178,7 @@ def test_a_brake_that_cannot_be_stored_still_stops_the_job_in_this_process(make_
     assert scene.store.line_job().started and scene.job.halted and scene.job.brake_reason == NOT_BACK_REASON
     assert "the brake could not be stored (OperationalError): the job stays stopped in this process" in caplog.text
     assert found[-1] == [] and scene.kinds("updatePhone") == 0
-    # The write's in-flight record stays, the trace of the surprise: after a restart of Cisco PDM
+    # The write's in-flight record stays, the trace of the surprise: after a restart of PDM
     # (the database working again), its settling brakes again, before anything else is read.
     assert scene.store.line_job().in_flight.device == phone_name(0)
     assert writes_of(scene) == [(JOB, PHONE_WRITE, phone_name(0), IN_FLIGHT)]
@@ -2214,7 +2214,7 @@ def test_a_brake_that_could_not_be_stored_is_stored_at_the_next_turn_with_nothin
     """A brake outside any write (here the convergence check's), whose store failed once: nothing
     in the pass calls brake() again, so each turn while the job is stopped in this process tries it
     again, with its first reason and time, and reads nothing. Else, the database working again, a
-    restart of Cisco PDM would read the job Started and go on."""
+    restart of PDM would read the job Started and go on."""
     fake, ris = subscribers(1)
 
     def undo(f):  # between the write and the plan at the end of the pass, someone names the copy again
@@ -2235,7 +2235,7 @@ def test_a_brake_that_could_not_be_stored_is_stored_at_the_next_turn_with_nothin
     posts = []
     seen = loop(scene, 2, after=lambda i: posts.append(len(fake.posts)))
     assert seen[1][5].started and len(calls) == 2  # still Started in the database after the first turn
-    braked(scene, f"Cisco PDM's plan does not converge on {phone_name(0)} {NOT_CONVERGING}")
+    braked(scene, f"PDM's plan does not converge on {phone_name(0)} {NOT_CONVERGING}")
     assert scene.store.line_job().changed_at == scene.job.brake_at < WALL + seen[1][0]  # its first time
     assert posts[1] == posts[0] and seen[1][3] == 0  # the second turn read and sent nothing
 
@@ -2271,7 +2271,7 @@ def test_a_shutdown_just_after_a_surprising_write_settled_still_leaves_the_job_b
 
 
 def test_three_soap_faults_held_while_the_job_is_started_brake_the_next_pass_before_it_writes(make_scene):
-    """Their brake was lost (it could not be stored, or Cisco PDM stopped just before it was): only
+    """Their brake was lost (it could not be stored, or PDM stopped just before it was): only
     a Start deletes line_hold's rows, so the next pass finds them and brakes again."""
     fake, ris = subscribers(1)
     scene = make_scene(fake, ris)
@@ -2426,7 +2426,7 @@ def test_an_exception_not_foreseen_before_any_write_is_recorded_and_the_next_pas
 
 
 def test_the_summary_and_the_log_name_devices_numbers_and_uuids_only(make_scene, caplog):
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     own = own_row(U5, X, NAME) | {"asciiname": wanted_service(X, NAME, URL).ascii_name}  # as the label wants it
     fake = PhoneAxl().service(own).service(service_row(U1, f"Fournisseurs {NAME}", MENU))
     fake.phone(phone_name(0), X).phone(phone_name(1), X).phone(phone_name(2), X)
@@ -2459,7 +2459,7 @@ def test_a_pass_summary_counts_the_report_and_keeps_its_held_items_in_the_pages_
     assert pass_summary(at=T, seconds=1.0, report=None, holds=(), waiting=0) == LinePass(T, 1.0)
 
 
-# ----- A write a restart of Cisco PDM cut, settled by the next pass (3.18) ----------------------------------
+# ----- A write a restart of PDM cut, settled by the next pass (3.18) ----------------------------------
 
 
 def phone_read(device, entries, *, parameters=0, name=None):
@@ -2494,7 +2494,7 @@ def test_a_cut_phone_write_is_done_as_sent_not_done_as_before_and_anything_else_
 
 
 def restarted(scene):
-    """A restart of Cisco PDM: a new job on the same database and the same CUCM; what the job kept
+    """A restart of PDM: a new job on the same database and the same CUCM; what the job kept
     in memory is gone."""
     scene.job = Job(axl=scene.fake.client, ris=scene.ris, store=scene.store, cfg=scene.job.cfg, clock=scene.ris.clock,
                     wall=scene.wall, sleep=scene.ris.clock.sleep)
@@ -2512,12 +2512,12 @@ def cut_during(scene, kind="updatePhone", **kw):
 
 
 def settle_reason(device, why):
-    return f"{device}: its write cut by a restart of Cisco PDM does not settle ({why}: check it, then Start)"
+    return f"{device}: its write cut by a restart of PDM does not settle ({why}: check it, then Start)"
 
 
 def test_a_phone_write_cut_by_a_restart_found_as_sent_is_done_once_it_is_back_and_the_pass_goes_on(make_scene,
                                                                                                     caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     record = cut_during(scene)
@@ -2530,7 +2530,7 @@ def test_a_phone_write_cut_by_a_restart_found_as_sent_is_done_once_it_is_back_an
     polls = ris.times(phone_name(0))[polled:]
     assert polls and polls[-1] >= restart_at + 10  # polled until RisPort showed a newer TimeStamp
     assert record.registered is True and record.timestamp == 1_764_000_000
-    assert (f"line services: job: {phone_name(0)}: its write cut by a restart of Cisco PDM settled: done: CUCM has it "
+    assert (f"line services: job: {phone_name(0)}: its write cut by a restart of PDM settled: done: CUCM has it "
             "as sent; back on RisPort") in caplog.text
 
 
@@ -2605,7 +2605,7 @@ def test_a_cut_write_that_does_not_settle_stays_in_flight_while_its_brake_cannot
 
 
 def test_a_phone_not_registered_before_its_cut_write_is_not_waited_for(make_scene, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = subscribers(2, unregistered={0})
     scene = make_scene(fake, ris)
     record = cut_during(scene)
@@ -2638,7 +2638,7 @@ def test_a_restart_longer_than_3_minutes_still_polls_risport_once(make_scene, ho
     fake, ris = subscribers(1, how={0: how})
     scene = make_scene(fake, ris)
     cut_during(scene)
-    ris.clock.now += HOUR  # Cisco PDM came back an hour later
+    ris.clock.now += HOUR  # PDM came back an hour later
     polled = len(ris.times(phone_name(0)))
     drive(scene, scene.job.note_restart, scene.job.turn)
     assert len(ris.times(phone_name(0))) == polled + 1 and scene.job.halted is brakes
@@ -2674,23 +2674,28 @@ def an_add():
     return PhoneAxl().phone(phone_name(0), X), FakeRis(FakeClock())
 
 
-def test_a_service_add_cut_by_a_restart_and_found_once_by_its_description_is_adopted(make_scene, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+@pytest.mark.parametrize("text", lineservices.service_descriptions(X), ids=["today's", "old"])
+def test_a_service_add_cut_by_a_restart_and_found_once_by_its_description_is_adopted(make_scene, caplog, text):
+    """The old text: the restart was the upgrade to 0.3.0."""
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = an_add()
     scene = make_scene(fake, ris)
     record = cut_during(scene, "addIpPhoneServices")
     (uuid_,) = fake.described(X)
+    fake.services[uuid_]["description"] = text
     assert (record.op, record.number, record.service) == (ADD, X, None)
     drive(scene, scene.job.note_restart, scene.job.turn)
     assert writes_of(scene) == [(JOB, ADD, X, DONE), (JOB, PHONE_WRITE, phone_name(0), DONE)]
     assert scene.store.line_writes(0)[0].service == uuid_ and scene.kinds("addIpPhoneServices") == 1
-    assert (f"{X} service {lineapply.short(uuid_)}: its service add cut by a restart of Cisco PDM settled: done: "
+    assert (f"{X} service {lineapply.short(uuid_)}: its service add cut by a restart of PDM settled: done: "
             f"service {lineapply.short(uuid_)} has its description, adopted") in caplog.text
 
 
 @pytest.mark.parametrize("change, why", [
     (lambda fake: fake.services.pop(fake.described(X)[0]), "no service has its description"),
-    (lambda fake: fake.service(own_row(U6, X)), "2 services have Cisco PDM's description for it"),
+    (lambda fake: fake.service(own_row(U6, X)), "2 services have PDM's description for it"),
+    (lambda fake: fake.service(own_row(U6, X) | {"description": lineservices.OLD_DESCRIPTION + X}),
+     "2 services have PDM's description for it"),
 ])
 def test_a_service_add_cut_by_a_restart_found_by_its_description_none_or_twice_brakes(make_scene, change, why):
     fake, ris = an_add()
@@ -2698,7 +2703,7 @@ def test_a_service_add_cut_by_a_restart_found_by_its_description_none_or_twice_b
     cut_during(scene, "addIpPhoneServices")
     change(fake)
     drive(scene, scene.job.note_restart, scene.job.turn)
-    braked(scene, f"{X}: its service add cut by a restart of Cisco PDM does not settle ({why}: check it, then Start)")
+    braked(scene, f"{X}: its service add cut by a restart of PDM does not settle ({why}: check it, then Start)")
     assert scene.store.line_job().in_flight is None and writes_of(scene) == [(JOB, ADD, X, linejob.NOT_SETTLED)]
 
 
@@ -2756,7 +2761,7 @@ def test_a_settled_write_whose_outcome_cannot_be_stored_brakes(make_scene, monke
     cut_during(scene)
     monkeypatch.setattr(scene.store, "settle_line_write", failing)
     drive(scene, scene.job.note_restart, scene.job.turn)
-    braked(scene, f"{phone_name(0)}: its write cut by a restart of Cisco PDM does not settle (done: CUCM has it as "
+    braked(scene, f"{phone_name(0)}: its write cut by a restart of PDM does not settle (done: CUCM has it as "
                   "sent; back on RisPort, which could not be stored (OperationalError): see the journal, then Start)")
     assert "the write cut by a restart could not be cleared (OperationalError)" in caplog.text
     assert scene.kinds("updatePhone") == 1
@@ -2789,7 +2794,7 @@ def test_a_cancellation_while_a_cut_write_is_settled_keeps_it_marked_and_the_nex
     assert writes_of(scene) == [(JOB, PHONE_WRITE, phone_name(0), DONE), (JOB, PHONE_WRITE, phone_name(1), DONE)]
 
 
-# ----- A write a restart cut, settled as Cisco PDM starts, whatever the job's state (3.18) --------------
+# ----- A write a restart cut, settled as PDM starts, whatever the job's state (3.18) --------------
 #
 # "Clear it at startup": the job's loop (Job.run) settles the in-flight record a
 # restart left before anything else, read only, also while the job is stopped or braked, so that
@@ -2812,7 +2817,7 @@ NO_HEALTH = cli.health_refusal(None, None, apply=True)[0]
 
 @pytest.mark.parametrize("by, reason", [(store.LINE_BY_INSTALL, "not run since 2026-11-29 10:00 UTC"),
                                         (ADMIN, None), ("command line (root)", None)])
-def test_a_write_cut_by_a_restart_is_settled_as_cisco_pdm_starts_while_the_job_is_stopped(make_scene, by, reason):
+def test_a_write_cut_by_a_restart_is_settled_as_pdm_starts_while_the_job_is_stopped(make_scene, by, reason):
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     cut_during(scene)
@@ -2849,7 +2854,7 @@ def test_a_write_cut_by_a_restart_found_as_before_at_start_is_not_done_and_the_j
     assert len(ris.times(phone_name(0))) == polled and "updatePhone" not in fake.kinds()
 
 
-def test_a_started_job_settles_a_cut_write_as_cisco_pdm_starts_before_its_first_pass(make_scene):
+def test_a_started_job_settles_a_cut_write_as_pdm_starts_before_its_first_pass(make_scene):
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     cut_during(scene)
@@ -2888,7 +2893,7 @@ def test_a_write_cut_by_a_restart_that_does_not_settle_at_start_keeps_crashed_tw
 
 def test_a_write_cut_by_a_restart_while_a_command_line_run_writes_waits_for_the_first_pass_once_started(
         make_scene, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     cut_during(scene)
@@ -2964,7 +2969,7 @@ def test_a_risport_slot_after_the_3_minutes_ends_the_wait_of_a_cut_write(make_sc
 
 
 def test_a_clean_shutdown_leaves_no_pass_shown_as_running_or_due_while_the_service_is_down(make_scene):
-    """`cisco-pdm check` and `directory-sync stop` read the job's state while the service is down: a
+    """`voice-pdm check` and `directory-sync stop` read the job's state while the service is down: a
     shutdown during a pass, or while the loop waits for the next one, leaves neither shown."""
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
@@ -2973,7 +2978,7 @@ def test_a_clean_shutdown_leaves_no_pass_shown_as_running_or_due_while_the_servi
     assert (state.running_since, state.next_pass_at, state.in_flight.shutdown) == (None, None, True)
     text, _ = cli.line_job_text(state, scene.wall())
     assert "a pass runs since" not in text
-    assert f"{phone_name(0)} since " in text and f"(cut by a shutdown of Cisco PDM): {linejob.SETTLED_AT_START}" in text
+    assert f"{phone_name(0)} since " in text and f"(cut by a shutdown of PDM): {linejob.SETTLED_AT_START}" in text
     restarted(scene)
     sleep = scene.job.sleep
 
@@ -3191,7 +3196,7 @@ def test_every_pass_gets_its_row_in_the_run_history_braked_failed_or_with_nothin
     assert NAME not in json.dumps([r.__dict__ for r in scene.store.line_runs()], ensure_ascii=False)
 
 
-def test_a_write_cut_by_a_restart_settled_as_cisco_pdm_starts_gets_its_row(make_scene):
+def test_a_write_cut_by_a_restart_settled_as_pdm_starts_gets_its_row(make_scene):
     fake, ris = subscribers(2)
     scene = make_scene(fake, ris)
     record = cut_during(scene)
@@ -3200,11 +3205,11 @@ def test_a_write_cut_by_a_restart_settled_as_cisco_pdm_starts_gets_its_row(make_
     (run,) = scene.store.line_runs()  # the pass the shutdown cut has none; the stopped job's turn neither
     assert (run.kind, run.result, run.processed, run.failed, run.total) == ("settle", "Success", 1, 0, 1)
     assert run.run_file == record.run_file.replace("\\", "/").rsplit("/", 1)[-1]
-    assert run.submitted == scene.job.service_started <= run.at  # submitted when Cisco PDM started
+    assert run.submitted == scene.job.service_started <= run.at  # submitted when PDM started
 
 
 def test_a_pass_asked_on_hold_after_a_long_downtime_runs_but_a_clock_step_once_running_brakes(make_scene):
-    """Cisco PDM was down 3 days with the job on hold: the heartbeat in the database is that old, and
+    """PDM was down 3 days with the job on hold: the heartbeat in the database is that old, and
     service start does not check it for a job on hold. A pass asked before this process stored one
     (the loop's first turn waits for the inventory) runs: a downtime is no clock step, and a brake
     there could only be lifted by Start Processing, which the admin who keeps the job on hold does
@@ -3250,7 +3255,7 @@ def test_the_interval_is_the_running_setting_and_sets_none_of_the_safety_spacing
 def test_the_next_pass_comes_the_interval_set_after_one_ends(make_scene, minutes):
     """The user's report: the passes came every 10 minutes whatever was set. Now the loop
     waits phones.line_sync_minutes from the end of one pass to the start of the next, and stores that
-    time (next_pass_at) for the page and `cisco-pdm check`."""
+    time (next_pass_at) for the page and `voice-pdm check`."""
     fake, ris = subscribers(1)
     scene = make_scene(fake, ris, phones={"line_sync_minutes": minutes})
     seen = loop(scene, 3)
@@ -3409,4 +3414,4 @@ def test_a_brake_not_stored_is_tried_again_10_minutes_later_at_most_whatever_the
     seen = loop(scene, 3)
     assert seen[1][5].started and len(calls) == 2  # not stored after the first turn; stored at the second
     assert (seen[1][0] - seen[0][1], seen[2][0] - seen[1][1]) == (retry, minutes * MINUTE)
-    braked(scene, f"Cisco PDM's plan does not converge on {phone_name(0)} {NOT_CONVERGING}")
+    braked(scene, f"PDM's plan does not converge on {phone_name(0)} {NOT_CONVERGING}")

@@ -1,5 +1,5 @@
-from ciscopdm.net import parse_ip
-from ciscopdm.proxy import client_ip
+from voicepdm.net import parse_ip
+from voicepdm.proxy import client_ip
 
 TRUSTED = frozenset({parse_ip("127.0.0.1"), parse_ip("::1")})
 

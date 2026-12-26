@@ -1,23 +1,22 @@
-# Use Cisco PDM
+# Use PDM
 
 The pages, what you do with them, then the commands of the server. The first settings are in [Set up](setup.md#first-setup).
 
 ## The pages
 
-Open `https://svc.example.net/pdm/`, or choose "Cisco Phone Directories Manager" in **Navigation**, then **Go**. The
-login is
-[the one of every application of the server](https://github.com/darkponay/cisco-apps/blob/main/docs/use.md#the-login).
+Open `https://svc.example.net/pdm/`, or choose "Phone Directories Manager" in **Navigation**, then **Go**. The login is
+[the one of every application of the server](https://github.com/darkponay/voice-apps/blob/main/docs/use.md#the-login).
 The pages look and work like CUCM's own administration pages, in English. Each page has its help: **Help > This Page**.
 
 | Menu | What it is for |
 |---|---|
-| **System > Stalwart Servers** | the mail servers whose address books Cisco PDM may read |
-| **System > CUCM Refresh Settings** | how often Cisco PDM reads CUCM |
-| **System > Phone Settings** | how the phones reach Cisco PDM, dial, and show the entries |
+| **System > Stalwart Servers** | the mail servers whose address books PDM may read |
+| **System > CUCM Refresh Settings** | how often PDM reads CUCM |
+| **System > Phone Settings** | how the phones reach PDM, dial, and show the entries |
 | **System > Directory Sync Jobs** | the job that puts the line directories on the phones: start, stop, follow |
 | **Directory > Line Directory** | one directory per number of a line |
 | **Directory > Additional Directory** | directories for many phones: suppliers, emergency numbers... |
-| **Directory > Stalwart Address Book** | the address books shared with Cisco PDM; only once there is a Stalwart server |
+| **Directory > Stalwart Address Book** | the address books shared with PDM; only once there is a Stalwart server |
 | **Help > Contents**, **Help > This Page** | the online help, in a window of its own |
 | **Help > About** | the page that opens first: the version, when CUCM was last read, your previous login |
 
@@ -27,7 +26,7 @@ The **Status** box, at the top of each page, says what the last action did and w
 - A menu item opens a **Find and List** page, 50 records per page. Its search row takes a field, a condition and a text.
 - A directory's page is laid out as CUCM's Phone Configuration. **Association**, on the left, lists its sources, as a
   phone's lines. Its own settings are on the right.
-- The times are in the time zone set on Cisco Apps Administration.
+- The times are in the time zone set on Voice Apps Administration.
 
 ## Give a directory its entries
 
@@ -53,8 +52,8 @@ most).
 
 ### A CSV file
 
-Choose the file, then **Save**. With a header row, Cisco PDM finds the name and the phone columns by itself. Without
-one, each line is `Name;Number` or `Name;Number;type`. The page says how many lines were skipped, and why.
+Choose the file, then **Save**. With a header row, PDM finds the name and the phone columns by itself. Without one, each
+line is `Name;Number` or `Name;Number;type`. The page says how many lines were skipped, and why.
 [The exact format](reference.md#csv-files).
 
 To replace the contacts later: open the source, choose the new file in **Replace with the File**, then **Save**.
@@ -75,8 +74,8 @@ change the text.
 
 ### CUCM's lines
 
-One entry per directory number (DN) of the partitions you check. Cisco PDM computes it from CUCM, and keeps it up to
-date every 10 minutes.
+One entry per directory number (DN) of the partitions you check. PDM computes it from CUCM, and keeps it up to date
+every 10 minutes.
 
 1. Check the **Partitions**. `<None>` is the DNs without a partition.
 2. **Dialed Number**: "The DN" when the phones reach these partitions through their calling search space, else "The
@@ -105,16 +104,16 @@ to date like CUCM Lines.
 **Set up a server first**: [Stalwart address books](setup.md#stalwart-address-books). Then:
 
 1. Open **Directory > Stalwart Address Book**, then **Refresh**. The book is in the list, once its owner has shared it.
-   The page also lists the books that Cisco PDM does not read, and why.
+   The page also lists the books that PDM does not read, and why.
 2. For one person's own book, create an additional directory for it:
    [Add an additional directory](#add-an-additional-directory). On a line's directory, every phone that has the line
    would show it.
 3. Add a source of the type **Stalwart Address Book** to that directory, and choose the book.
 4. In CUCM, subscribe only that person's phones, or their device profile, to the directory's service.
 
-Cisco PDM reads the book again every 10 minutes (the server's **Refresh Interval**). The entries are changed in
-Stalwart, or in the owner's contacts application. When the owner stops sharing the book, its entries are deleted at
-once, and the source says so until you delete it.
+PDM reads the book again every 10 minutes (the server's **Refresh Interval**). The entries are changed in Stalwart, or
+in the owner's contacts application. When the owner stops sharing the book, its entries are deleted at once, and the
+source says so until you delete it.
 
 Deleting a server on **System > Stalwart Servers** also deletes its sources and their entries. The books stay in
 Stalwart.
@@ -153,7 +152,7 @@ The list shows the state of each directory:
 |---|---|
 | In Service | a line in CUCM has the number |
 | No Line | no line has the number any more. The directory stays, until you delete it: check it in the list, then **Delete Selected**, or open it, then **Delete** |
-| To Check | Cisco PDM could not read the lines of the device profiles: nothing can be deleted meanwhile |
+| To Check | PDM could not read the lines of the device profiles: nothing can be deleted meanwhile |
 
 A directory whose number is still on a line cannot be deleted: delete its sources to empty it.
 
@@ -186,7 +185,7 @@ Later, on the same page:
 - **To delete it**: **Delete** in the toolbar. The next page offers to delete its CUCM service too. In the list,
   **Delete Selected** deletes those you check.
 
-To make the service by hand in CUCM, `cisco-pdm additional url ID` prints the values to type.
+To make the service by hand in CUCM, `voice-pdm additional url ID` prints the values to type.
 
 ## Keep the line directories on the phones
 
@@ -208,15 +207,15 @@ then one pass every 10 minutes. The job goes on by itself, day and night, also a
 **To run one pass now:** check the first job, then **Activate Selected**. While the job is stopped, one pass runs, and
 the job stays stopped.
 
-**When a message says "Directory sync stopped by Cisco PDM":** the job met a surprise and stopped itself. Read why, then
-[clear it](directory-sync.md#the-brakes).
+**When a message says "Directory sync stopped by Phone Directories Manager":** the job met a surprise and stopped
+itself. Read why, then [clear it](directory-sync.md#the-brakes).
 
 What to expect:
 
 - A new name, a new line on a phone: within one interval, 10 minutes.
-- A line taken off a phone: 20 to 30 minutes later. Cisco PDM waits, as the line may come back.
+- A line taken off a phone: 20 to 30 minutes later. PDM waits, as the line may come back.
 - The same phone is written at most once an hour, and 2 times in 24 hours. Beyond, it waits for the next **Start
-  Processing**, as something undoes what Cisco PDM writes.
+  Processing**, as something undoes what PDM writes.
 - The first phone of each model is written alone. Check its screen, then click **Start Processing** again.
 
 ### Try it on one phone
@@ -226,14 +225,14 @@ On the server, with the job stopped:
 1. See what would be written, for this phone only:
 
    ```bash
-   sudo -u cisco-pdm cisco-pdm directory-sync apply --device SEP00AA00000001
+   sudo -u voice-pdm voice-pdm directory-sync apply --device SEP00AA00000001
    ```
 
    Nothing is sent. The last line gives the command that writes, with a digest.
 2. Copy that command, and run it. The phone restarts, and the command waits until it is back.
 
    ```bash
-   sudo -u cisco-pdm cisco-pdm directory-sync apply --device SEP00AA00000001 --confirm 1a2b3c4d5e6f
+   sudo -u voice-pdm voice-pdm directory-sync apply --device SEP00AA00000001 --confirm 1a2b3c4d5e6f
    ```
 
 3. Look at the phone: **Contacts** or **Directories** lists its line's directory.
@@ -241,13 +240,13 @@ On the server, with the job stopped:
 ### Leave a phone alone
 
 **To keep the directory sync from ever writing a phone:** add its device name to **Devices Left Out of Directory Sync**
-on **System > Phone Settings**, then **Save** and **Restart Cisco PDM to Apply**. Its subscriptions stay as they are.
+on **System > Phone Settings**, then **Save** and **Restart PDM to Apply**. Its subscriptions stay as they are.
 
 **To put back the list of services that a phone had before a write:** stop the job, then find the run file's name on the
 run's page (**Log File Name**):
 
 ```bash
-sudo -u cisco-pdm cisco-pdm directory-sync restore --from 20261130T100412Z-job.json --device SEP00AA00000001
+sudo -u voice-pdm voice-pdm directory-sync restore --from 20261130T100412Z-job.json --device SEP00AA00000001
 ```
 
 It prints what it would send, and the command that sends it.
@@ -257,44 +256,44 @@ It prints what it would send, and the command that sends it.
 1. Open **System > Phone Settings** or **System > CUCM Refresh Settings**. A click on the name of a setting opens its
    description. **Suggested Value** is its default. All of them: [Settings](reference.md#settings).
 2. Change the fields, then **Save**. A value that cannot work is not saved, and the page says why.
-3. **Settings to Apply** lists what is saved and not in use yet. Click **Restart Cisco PDM to Apply**. Nobody is logged
-   out. The phones wait a few seconds.
+3. **Settings to Apply** lists what is saved and not in use yet. Click **Restart PDM to Apply**. Nobody is logged out.
+   The phones wait a few seconds.
 
 **Set to Default** puts the suggested values in the fields. Nothing is saved before **Save**.
 
 A Stalwart server is used within seconds, without a restart. Its name cannot be changed: add a new server instead.
 
-The connection to CUCM, the administrators and the time zone are on Cisco Apps Administration: choose it in
+The connection to CUCM, the administrators and the time zone are on Voice Apps Administration: choose it in
 **Navigation**.
 
 ## Commands
 
-Run them on the server as the user `cisco-pdm`. As root, they refuse: a file of the database that belongs to root could
+Run them on the server as the user `voice-pdm`. As root, they refuse: a file of the database that belongs to root could
 stop the service.
 
 ```bash
-sudo -u cisco-pdm cisco-pdm check
+sudo -u voice-pdm voice-pdm check
 ```
 
-An alias makes it shorter: `alias cisco-pdm='sudo -u cisco-pdm cisco-pdm'`
+An alias makes it shorter: `alias voice-pdm='sudo -u voice-pdm voice-pdm'`
 
 - The running service sees what they change within 5 seconds.
-- `cisco-pdm --help` lists them all, and `cisco-pdm COMMAND --help` tells the options of one.
+- `voice-pdm --help` lists them all, and `voice-pdm COMMAND --help` tells the options of one.
 - `-c FILE`, before the command, names another configuration file, and `-v` shows more messages.
 
 **To look:**
 
 ```bash
-cisco-pdm check                         # the login, CUCM, the directory sync, Stalwart, the database
-cisco-pdm check --login                 # the login only: nothing is asked of CUCM
-cisco-pdm settings                      # every setting, its value and where it comes from (never a password)
-cisco-pdm phone SEP00AA00000001         # the directories this phone may open, and the language of its screens
-cisco-pdm device SEP00AA00000001        # a phone: its users, lines, numbers, registration
-cisco-pdm user bjones                   # a user's phones and lines
-cisco-pdm number "+33 1 99 00 26 27"    # the lines that have a number
-cisco-pdm report                        # phones without a user, lines without a number...
-cisco-pdm catalog [--all]               # what CUCM Lines and CUCM Users can use: partitions, LDAP directories
-cisco-pdm serve                         # the service itself: systemd runs it
+voice-pdm check                         # the login, CUCM, the directory sync, Stalwart, the database
+voice-pdm check --login                 # the login only: nothing is asked of CUCM
+voice-pdm settings                      # every setting, its value and where it comes from (never a password)
+voice-pdm phone SEP00AA00000001         # the directories this phone may open, and the language of its screens
+voice-pdm device SEP00AA00000001        # a phone: its users, lines, numbers, registration
+voice-pdm user bjones                   # a user's phones and lines
+voice-pdm number "+33 1 99 00 26 27"    # the lines that have a number
+voice-pdm report                        # phones without a user, lines without a number...
+voice-pdm catalog [--all]               # what CUCM Lines and CUCM Users can use: partitions, LDAP directories
+voice-pdm serve                         # the service itself: systemd runs it
 ```
 
 The exit status of `check` is 0 when the login and CUCM answered, 1 when the login does not answer or CUCM is not set
@@ -304,57 +303,57 @@ read the lines.
 **The directory sync** ([each command in detail](directory-sync.md#the-commands)):
 
 ```bash
-cisco-pdm directory-sync plan [--number N]... [--device D]... [--all]
+voice-pdm directory-sync plan [--number N]... [--device D]... [--all]
                                         # what would be written, what is held, the job's state; writes nothing
-cisco-pdm directory-sync apply [--number N]... [--device D]... [--confirm DIGEST]
+voice-pdm directory-sync apply [--number N]... [--device D]... [--confirm DIGEST]
                                         # write it, with the job stopped; without --confirm, only show it
-cisco-pdm directory-sync restore --from FILE --device D [--confirm DIGEST]
+voice-pdm directory-sync restore --from FILE --device D [--confirm DIGEST]
                                         # put one phone's list back as it was before a write
-cisco-pdm directory-sync stop           # stop the job (it is started on its page only)
+voice-pdm directory-sync stop           # stop the job (it is started on its page only)
 ```
 
 **Directories and sources.** In place of a number, give an additional directory's ID (its "key", in the commands' help):
 
 ```bash
-cisco-pdm directory list
-cisco-pdm directory label +33199002627 "Office 20A"      # without a name: the name is removed
-cisco-pdm directory sort +33199002627 number             # or name (the default)
-cisco-pdm csv import +33199002627 - --name Customers < ~/contacts.csv
-cisco-pdm csv import +33199002627 - --replace SOURCE_ID < ~/contacts.csv
-cisco-pdm source list [+33199002627]
-cisco-pdm source show SOURCE_ID                          # a source; for Manual Entries, its text
-cisco-pdm source add-manual +33199002627 - --name Emergency < ~/emergency.txt
-cisco-pdm source add-manual +33199002627 - --replace SOURCE_ID < ~/emergency.txt
-cisco-pdm source add-lines +33199002627 --partition PT_HQ [--partition "<None>"] [--unassigned] [--dial dn|e164]
+voice-pdm directory list
+voice-pdm directory label +33199002627 "Office 20A"      # without a name: the name is removed
+voice-pdm directory sort +33199002627 number             # or name (the default)
+voice-pdm csv import +33199002627 - --name Customers < ~/contacts.csv
+voice-pdm csv import +33199002627 - --replace SOURCE_ID < ~/contacts.csv
+voice-pdm source list [+33199002627]
+voice-pdm source show SOURCE_ID                          # a source; for Manual Entries, its text
+voice-pdm source add-manual +33199002627 - --name Emergency < ~/emergency.txt
+voice-pdm source add-manual +33199002627 - --replace SOURCE_ID < ~/emergency.txt
+voice-pdm source add-lines +33199002627 --partition PT_HQ [--partition "<None>"] [--unassigned] [--dial dn|e164]
                                         [--name Extensions] [--template "{alerting|display}" ...] [--fixes FILE]
-cisco-pdm source add-users +33199002627 --ldap LDS-Internal [--ldap all] [--local]
+voice-pdm source add-users +33199002627 --ldap LDS-Internal [--ldap all] [--local]
                                         [--number telephone|mobile|homephone|lines ...]
                                         [--line-partition PT_Users ...] [--line-dial dn|e164]
                                         [--name Team] [--template "{lastname} {firstname}" ...] [--fixes FILE]
-cisco-pdm source add-stalwart DIRECTORY mail ACCOUNT BOOK [--name Contacts]
-cisco-pdm source preview SOURCE_ID [--limit 30]          # what a source from CUCM gives now; nothing is saved
-cisco-pdm source refresh                                 # read CUCM and Stalwart again now, for every source
-cisco-pdm source move SOURCE_ID up                       # or down
-cisco-pdm source remove SOURCE_ID
+voice-pdm source add-stalwart DIRECTORY mail ACCOUNT BOOK [--name Contacts]
+voice-pdm source preview SOURCE_ID [--limit 30]          # what a source from CUCM gives now; nothing is saved
+voice-pdm source refresh                                 # read CUCM and Stalwart again now, for every source
+voice-pdm source move SOURCE_ID up                       # or down
+voice-pdm source remove SOURCE_ID
 ```
 
-`-` reads the file from the standard input: the user `cisco-pdm` then needs no right on your own folder.
+`-` reads the file from the standard input: the user `voice-pdm` then needs no right on your own folder.
 
 **Additional directories:**
 
 ```bash
-cisco-pdm additional list
-cisco-pdm additional add "Suppliers"                     # prints its ID, such as k7m2q9x4tz3b
-cisco-pdm additional label k7m2q9x4tz3b "Suppliers Paris"
-cisco-pdm additional url k7m2q9x4tz3b                    # its Service URL, and the steps in CUCM
-cisco-pdm additional remove k7m2q9x4tz3b                 # asks first (--yes: does not); its CUCM service stays
+voice-pdm additional list
+voice-pdm additional add "Suppliers"                     # prints its ID, such as k7m2q9x4tz3b
+voice-pdm additional label k7m2q9x4tz3b "Suppliers Paris"
+voice-pdm additional url k7m2q9x4tz3b                    # its Service URL, and the steps in CUCM
+voice-pdm additional remove k7m2q9x4tz3b                 # asks first (--yes: does not); its CUCM service stays
 ```
 
 **Stalwart** (the servers are set on the pages only):
 
 ```bash
-cisco-pdm stalwart servers                               # the servers, never their passwords
-cisco-pdm stalwart books [--server mail]                 # the books shared, their owners, the sources that use them
-cisco-pdm stalwart show mail ACCOUNT BOOK                # the entries of a book; nothing is saved
-cisco-pdm stalwart reset [--server mail]                 # after a refused login, try again now
+voice-pdm stalwart servers                               # the servers, never their passwords
+voice-pdm stalwart books [--server mail]                 # the books shared, their owners, the sources that use them
+voice-pdm stalwart show mail ACCOUNT BOOK                # the entries of a book; nothing is saved
+voice-pdm stalwart reset [--server mail]                 # after a refused login, try again now
 ```

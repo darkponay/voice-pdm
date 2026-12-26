@@ -23,9 +23,9 @@ from xml.sax.saxutils import escape
 import httpx
 import pytest
 
-from ciscopdm.cucm import lineapply, lineservices, risport, soap
-from ciscopdm.cucm.axl import AxlClient, PhoneEntry
-from ciscopdm.cucm.lineapply import (
+from voicepdm.cucm import lineapply, lineservices, risport, soap
+from voicepdm.cucm.axl import AxlClient, PhoneEntry
+from voicepdm.cucm.lineapply import (
     ADD,
     AS_WANTED,
     ASKED,
@@ -141,8 +141,8 @@ from ciscopdm.cucm.lineapply import (
     stale_hold,
     usual_downtime,
 )
-from ciscopdm.cucm.lineservices import SubscriptionChange, build_carriers, plan_line_services, wanted_service
-from ciscopdm.cucm.services import COPY_FILTER, build_services, line_service_url, load_services
+from voicepdm.cucm.lineservices import SubscriptionChange, build_carriers, plan_line_services, wanted_service
+from voicepdm.cucm.services import COPY_FILTER, build_services, line_service_url, load_services
 from tests.test_lineservices import DESK, NONE, PRODUCTS, U5, U6, U7, U8, line, own_row, own_sub
 from tests.test_services import U1, U2, U3, U4, URL, device_pkid, service_row, sub_row
 
@@ -505,7 +505,7 @@ def test_a_rename_of_a_service_with_a_profile_row_holds_its_number_whole_and_one
         [own_row(U5, X, "Bureau"), own_row(U6, Y), own_row(U8, Z, "Ancien nom")],
         [own_sub(U5, "SEP000000000001", X, "Bureau"), own_sub(U5, "ADP000000000001", X, "Bureau", tkclass="254")
          | {"profiletype": "2"}, own_sub(U6, "SEP000000000002", Y)], now=0)
-    labels = {X: "Bureau 20A", Z: "Nouveau nom"}  # both renamed in Cisco PDM
+    labels = {X: "Bureau 20A", Z: "Nouveau nom"}  # both renamed in PDM
     plan = plan_of(rows, services, labels)
     assert [c.wanted.number for c in plan.update] == [X, Z] and [c.device for c in plan.rewrite] == ["SEP000000000001"]
     selection = choose(plan, services, labels=labels)
@@ -669,7 +669,7 @@ def test_a_rewrite_of_a_device_left_out_is_held_too():
 
 def test_the_first_phone_of_a_model_not_tried_goes_alone_with_the_add_it_needs():
     rows = [*on("SEP000000000001", X), *on("SEP000000000002", X), *on("SEP000000000003", X), *on("SEP000000000004", Y)]
-    # A Self Care subscription of a 7925 does not make the model tried: only Cisco PDM's own writes do.
+    # A Self Care subscription of a 7925 does not make the model tried: only PDM's own writes do.
     services = build_services([service_row(U1, "Intercom", "http://x.test/i")],
                               [sub_row(U1, "SEP000000000009", model="Cisco 7925")], now=0)
     plan = plan_of(rows, services)
@@ -789,7 +789,7 @@ def test_the_plans_own_holds_are_listed_with_no_service_name():
     selection = choose(plan, services)
     assert what(selection) == {"adds": [X], "updates": [], "phones": {}, "removals": []}  # its phone gets no change
     assert lines_of(selection) == [
-        f"{Y}: no service added while service {U7[:8]} has Cisco PDM's description for it: correct or delete it in "
+        f"{Y}: no service added while service {U7[:8]} has PDM's description for it: correct or delete it in "
         "CUCM first",
         "SEP000000000002: CUCM gave no pkid of the usual form for it, or two different ones: it gets no change"]
     assert [h.kind for h in selection.held] == [DESCRIBED, NO_PKID]
@@ -1147,7 +1147,7 @@ def test_a_list_that_must_not_be_sent(bad, reason):
     assert not body_ok([entry(U1, "Annuaires"), bad])
 
 
-def test_an_empty_list_is_never_sent_and_names_are_measured_only_where_cisco_pdm_writes_them():
+def test_an_empty_list_is_never_sent_and_names_are_measured_only_where_pdm_writes_them():
     assert body_problem([]) == "the list would be empty: an empty <services> is never sent"
     long = [entry(U1, "x" * 40), entry(U5, "Bureau", ascii="Bureau")]  # as read: sent back as it is
     assert body_ok(long) and body_ok(long, written={U5})
@@ -1204,7 +1204,7 @@ def test_seeded_random_a_list_body_ok_accepts_is_one_the_builder_sends_and_none_
                     counts["refused"] += 1
                 elif problem is None:
                     counts["ok"] += 1
-                else:  # only what the builder does not check: a service twice, a name too long that Cisco PDM
+                else:  # only what the builder does not check: a service twice, a name too long that PDM
                     # writes, a control character
                     assert any(why in problem for why in ("twice", "more than 32", "control character")), (
                         problem, entries)
@@ -1305,7 +1305,7 @@ def sql_kind(query):
                            ("FROM devicenumplanmap", "carriers"), ("FROM productsupportsfeature", "products"),
                            ("COUNT(*) AS unlisted", "unlisted"), ("COUNT(*) AS n", "rows"),
                            ("FROM telecastersubscribedservice", "subscriptions"),
-                           ("WHERE ts.description =", "description"), ("WHERE ts.pkid =", "service"),
+                           ("WHERE ts.description IN", "description"), ("WHERE ts.pkid =", "service"),
                            ("FROM telecasterservice", "services")):
         if fragment in query:
             return kind
@@ -1414,9 +1414,9 @@ class PhoneAxl:
         return [r for r in self.rows if r["device"].upper() == device.upper()]
 
     def described(self, number):
-        """The services with Cisco PDM's description for the number."""
-        text = lineservices.service_description(number)
-        return sorted(pkid for pkid, row in self.services.items() if row["description"] == text)
+        """The services with PDM's description for the number."""
+        texts = lineservices.service_descriptions(number)
+        return sorted(pkid for pkid, row in self.services.items() if row["description"] in texts)
 
     # The requests.
 
@@ -1540,8 +1540,8 @@ class PhoneAxl:
         return [dict(self.services[k]) for k in sorted(self.services)]
 
     def _description(self, query):
-        (text,) = re.findall(r"WHERE ts\.description = '([^']*)'", query)
-        return [r for r in self._services(query) if r["description"] == text]
+        (texts,) = re.findall(r"WHERE ts\.description IN \(([^)]*)\)", query)
+        return [r for r in self._services(query) if r["description"] in re.findall("'([^']*)'", texts)]
 
     def _service(self, query):
         (pkid,) = re.findall(r"WHERE ts\.pkid = '([^']*)'", query)
@@ -1735,7 +1735,8 @@ def test_phone_axl_fails_the_test_on_a_request_it_cannot_answer():
 
 def test_the_engines_reads_put_only_a_checked_number_or_pkid_into_sql():
     sql = description_query(X)
-    assert f"WHERE ts.description = 'Cisco PDM: line directory {X}'" in sql and "{" not in sql
+    assert f"WHERE ts.description IN ('PDM: line directory {X}', 'Cisco PDM: line directory {X}')" in sql
+    assert "{" not in sql
     for column in ("ts.name AS name", "ts.nameascii AS asciiname", "ts.urltemplate AS url", "ts.enabled AS enabled",
                    "ts.tkphoneservice AS servicetype", "ts.tkphoneservicecategory AS category",
                    "ts.description AS description", "ts.secureurltemplate AS secureurl"):
@@ -1794,7 +1795,7 @@ def two_new_numbers():
 
 
 def renamed_and_new():
-    """+33140000101 (« Bureau ») new, on SEP…01 and SEP…03; +33140000555's service renamed in Cisco PDM
+    """+33140000101 (« Bureau ») new, on SEP…01 and SEP…03; +33140000555's service renamed in PDM
     (« Ancien » -> « Nouveau »), with no subscriber yet, on SEP…01 and SEP…02: an add, then an update."""
     fake = PhoneAxl().phone("SEP000000000001", X, Z).phone("SEP000000000002", Z).phone("SEP000000000003", X)
     return fake.service(own_row(U8, Z, "Ancien"))
@@ -1876,7 +1877,7 @@ def test_adds_are_checked_by_description_sent_once_read_back_and_give_their_numb
     assert fake.returned == ["{" + x_uuid.upper() + "}", "{" + z_uuid.upper() + "}"]  # as CUCM returns it
     first = fake.bodies("addIpPhoneServices")[0]
     assert "<serviceName>Bureau</serviceName>" in first and "<priority>" not in first
-    assert f"<serviceDescription>Cisco PDM: line directory {X}</serviceDescription>" in first
+    assert f"<serviceDescription>PDM: line directory {X}</serviceDescription>" in first
     # The copies: the uuid as getPhone's entries have it, the name and template as read back.
     assert ran.work.copies == {X: Copy(x_uuid, "Bureau", "Bureau", line_service_url(URL, X), "Bureau"),
                                Z: Copy(z_uuid, Z, Z, line_service_url(URL, Z), Z)}
@@ -1931,6 +1932,16 @@ def test_an_update_sends_the_mapped_fields_only_never_a_priority_then_is_read_ba
     assert journal.calls == [(result.item, BEFORE), (result.item, DONE)]
 
 
+def test_a_service_made_before_0_3_0_keeps_its_description_when_it_is_renamed():
+    old = {"description": lineservices.OLD_DESCRIPTION + Z}
+    fake = PhoneAxl().phone("SEP000000000001", Z).service(own_row(U8, Z, "Ancien") | old)
+    ran = services_run(fake.subscribe(U8, "SEP000000000001"), labels={Z: "Nouveau"})
+    assert ran.outcomes() == [(UPDATE, Z, DONE)] and ran.run.stopped is None and ran.run.held == []
+    (body,) = fake.bodies("updateIpPhoneServices")
+    assert "erviceDescription" not in body and fake.services[U8]["description"] == f"Cisco PDM: line directory {Z}"
+    assert ran.work.copies == {Z: Copy(U8, "Nouveau", "Nouveau", line_service_url(URL, Z), "Nouveau")}  # as wanted
+
+
 def test_a_number_whose_service_needs_no_write_takes_the_plans_service_and_nothing_is_sent():
     fake = PhoneAxl().phone("SEP000000000001", X).phone("SEP000000000002", X)
     fake.service(own_row(U5, X, "Bureau")).subscribe(U5, "SEP000000000001", name="Mon nom")  # a Self Care name
@@ -1942,20 +1953,22 @@ def test_a_number_whose_service_needs_no_write_takes_the_plans_service_and_nothi
                                                                        ("SEP000000000002", [SUBSCRIBE])]
 
 
-def test_a_service_with_cisco_pdms_description_found_before_an_add_holds_its_number_and_its_phones():
+@pytest.mark.parametrize("text", lineservices.service_descriptions(X), ids=["today's", "old"])
+def test_a_service_with_pdms_description_found_before_an_add_holds_its_number_and_its_phones(text):
     fake = two_new_numbers()
-    late = own_row(U7, X, "Élodie Cœur") | {"url": "http://10.0.0.5/elsewhere"}  # made since the plan's read
+    late = own_row(U7, X, "Élodie Cœur") | {"url": "http://10.0.0.5/elsewhere",  # made since the plan's read
+                                               "description": text}
     ran = services_run(fake, meanwhile=lambda f: f.service(late))
     assert fake.kinds() == ["description", "description", "addIpPhoneServices", "service"]  # no second one for X
     assert fake.described(X) == [U7] and ran.outcomes() == [(ADD, Z, DONE)]
     (hold,) = ran.run.held
     assert (hold.kind, hold.number, hold.service) == (DESCRIBED, X, U7)
-    assert hold.line() == (f"{X}: no service added: service {U7[:8]} has Cisco PDM's description for it already "
+    assert hold.line() == (f"{X}: no service added: service {U7[:8]} has PDM's description for it already "
                            "(made since the plan's read?): run plan again")
     ready, held = ready_phones(ran.selection, ran.work)
     assert [p.device for p in ready] == ["SEP000000000002"]  # SEP…01 has +33140000101 too: it waits whole
     assert [(h.kind, h.line()) for h in held] == [(SERVICE_WAITS, f"SEP000000000001: its service for {X} is not as "
-                                                  "wanted (a service with Cisco PDM's description exists already): "
+                                                  "wanted (a service with PDM's description exists already): "
                                                   "skipped, planned again by the next run or pass")]
 
 
@@ -1967,7 +1980,7 @@ QUOTED = "Could not insert new row - duplicate value 'Bureau' in a UNIQUE INDEX 
     pytest.param("updateIpPhoneServices", Z, ["SEP000000000003"], id="update"),
 ])
 def test_a_faulted_service_write_skips_its_numbers_phones_and_the_run_goes_on(kind, faulted, ready, caplog):
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     fake = renamed_and_new().inject(kind, "fault", text=QUOTED)
     journal = Journal()
     ran = services_run(fake, labels=LABELS, on_write=journal)
@@ -2046,7 +2059,7 @@ def test_a_maybe_done_add_found_twice_or_not_read_back_is_for_an_admin_to_see():
     twice = two_new_numbers().inject("addIpPhoneServices", "stored-timeout")
     twice.hook("addIpPhoneServices", lambda f: f.service(own_row(U7, X, "Bureau")))  # another writer meanwhile
     ran = services_run(twice)
-    assert ran.run.stopped == Stop(MAYBE_DONE, f"add {X} maybe done (2 services have Cisco PDM's description for it: "
+    assert ran.run.stopped == Stop(MAYBE_DONE, f"add {X} maybe done (2 services have PDM's description for it: "
                                                "see to them in CUCM)")
     unread = two_new_numbers().inject("addIpPhoneServices", "timeout").inject("description", "fault", call=2)
     ran = services_run(unread)
@@ -2056,8 +2069,8 @@ def test_a_maybe_done_add_found_twice_or_not_read_back_is_for_an_admin_to_see():
 
 
 @pytest.mark.parametrize("status, refusal", [
-    pytest.param("401", "CUCM refused Cisco PDM's password (HTTP 401)", id="401"),
-    pytest.param("403", "CUCM refused Cisco PDM: the API user lacks a role (HTTP 403)", id="403"),
+    pytest.param("401", "CUCM refused PDM's password (HTTP 401)", id="401"),
+    pytest.param("403", "CUCM refused PDM: the API user lacks a role (HTTP 403)", id="403"),
 ])
 def test_a_refusal_stops_the_run_at_once_and_nothing_more_is_sent(status, refusal):
     fake = two_new_numbers().inject("addIpPhoneServices", status)
@@ -2268,7 +2281,7 @@ def test_the_hooks_may_be_async():
 
 
 def test_a_write_that_cannot_be_stored_first_is_not_sent(caplog):
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     fake = two_new_numbers()
     ran = services_run(fake, on_write=Journal(fail=lambda item, phase: phase == BEFORE))
     assert fake.kinds() == ["description"] and ran.run.results == []
@@ -2307,7 +2320,7 @@ def settled(item, phase):
 def test_a_settled_write_that_cannot_be_stored_never_hides_why_the_run_stopped(make, fail, kind, why, caplog):
     """The job's brake gives a maybe-done write's verdict, and the command line sees a refusal,
     even when the database fails as the write is settled: that failure is logged (ERROR)."""
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     fake = make()
     ran = services_run(fake, labels={}, on_write=Journal(fail=fail))
     assert ran.run.stopped.kind == kind and why in ran.run.stopped.reason
@@ -2333,7 +2346,7 @@ def test_each_service_write_holds_the_write_lock_with_its_reads_and_lets_it_go_b
 
 def test_a_second_write_of_a_number_or_a_service_in_one_run_is_a_bug_and_is_never_sent(caplog):
     """The selection makes one write of each; a second one (a bug) could add a second service."""
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     fake = renamed_and_new()
 
     async def go():
@@ -2398,7 +2411,7 @@ def test_a_service_write_whose_name_has_a_control_character_is_never_sent(label,
     """A directory label set from the command line may hold one (cli.py label; wanted_service
     joins whitespace only). An add or an update that would carry it is a bug, never sent: the run
     stops (BUG) before any read or POST for it. The reasons and the log never quote the label."""
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     added = two_new_numbers()
     ran = services_run(added, labels={X: label})
     assert added.kinds() == [] and ran.run.results == [] and ran.run.faults == 0
@@ -2447,7 +2460,7 @@ def test_no_label_service_name_or_copy_name_reaches_a_log_line_or_a_reason(caplo
     """Directories named after people, their services named after them, a Self Care copy name, and
     CUCM faults that quote them: the log, the reasons, the holds and the stops name numbers,
     devices and 8-character uuids only. The whole fault text stays in ItemResult.detail."""
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     private = ["Élodie Cœur", "Jean Dupont", "Marie Curie", "Copie Self Care", "Ancien nom"]
     labels = {X: "Élodie Cœur", Z: "Jean Dupont", W: "Marie Curie"}
     fake = PhoneAxl().phone("SEP000000000001", X, Z).phone("SEP000000000002", W).phone("SEP000000000003", Z)
@@ -2648,7 +2661,7 @@ def services_sent(body):
 
 
 def test_a_phone_is_written_once_with_every_entry_as_read_and_only_the_planned_changes(caplog):
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     fake = office()
     old_rows = {r["pkid"] for r in fake.rows}
     journal, stopper = Journal(), Stopper()
@@ -2840,7 +2853,7 @@ def test_what_getphone_gives_holds_the_phone_with_no_post(scene, meanwhile, kind
     pytest.param(lambda f: f.subscribe(U2, D1, shown={"listed": False}), None, D1,
                  "getPhone's list is not its subscription rows", id="sql-row-twice"),
     pytest.param(None, lambda f: f.subscribe(U5, D2, name="Copie Self Care"), D2,
-                 "its entries of Cisco PDM's directory services are not those the plan read",
+                 "its entries of PDM's directory services are not those the plan read",
                  id="self-care-subscribed"),
     pytest.param(None, lambda f: f.devices[D2]["lines"].append((2, "\\" + W, None)), D2,
                  "its lines give other numbers than the plan read", id="line-added"),
@@ -2848,7 +2861,7 @@ def test_what_getphone_gives_holds_the_phone_with_no_post(scene, meanwhile, kind
                  "its lines give other numbers than the plan read", id="mask-changed"),
 ])
 def test_a_phone_that_changed_since_the_plans_read_is_skipped_with_no_post(scene, meanwhile, device, reason):
-    """The cross-checks (3.5 step 3): getPhone against the SQL rows, Cisco PDM's own entries and the
+    """The cross-checks (3.5 step 3): getPhone against the SQL rows, PDM's own entries and the
     phone's numbers against the plan's read. A mismatch skips the phone: no POST, and the next run
     or pass plans it again."""
     fake = office()
@@ -2936,7 +2949,7 @@ def test_a_stop_asked_while_a_phone_waits_for_the_lock_reads_or_stores_nothing_m
 
 
 def test_a_phone_write_that_cannot_be_stored_first_is_not_sent(caplog):
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     fake = office()
     ran = phones_run(fake, on_write=Journal(fail=lambda item, phase: item.op == PHONE_WRITE and phase == BEFORE))
     assert fake.kinds() == SERVICES_Z + READS + READS  # no updatePhone
@@ -2991,8 +3004,8 @@ def test_the_third_soap_fault_stops_the_run_counting_the_service_writes():
 
 
 @pytest.mark.parametrize("status, refusal", [
-    pytest.param("401", "CUCM refused Cisco PDM's password (HTTP 401)", id="401"),
-    pytest.param("403", "CUCM refused Cisco PDM: the API user lacks a role (HTTP 403)", id="403"),
+    pytest.param("401", "CUCM refused PDM's password (HTTP 401)", id="401"),
+    pytest.param("403", "CUCM refused PDM: the API user lacks a role (HTTP 403)", id="403"),
 ])
 def test_a_refused_phone_write_stops_the_run_at_once(status, refusal):
     fake = office().inject("updatePhone", status)
@@ -3228,8 +3241,8 @@ def test_a_new_list_with_a_control_character_is_held(label):
 
 
 def test_a_new_list_that_breaks_its_invariant_is_a_bug_and_is_never_sent(monkeypatch, caplog):
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
-    from ciscopdm.cucm import lineapply
+    caplog.set_level(logging.ERROR, logger="voicepdm")
+    from voicepdm.cucm import lineapply
 
     real = lineapply.build_list
     monkeypatch.setattr(lineapply, "build_list", lambda entries, work: real(entries, work)[1:])
@@ -3304,7 +3317,7 @@ def test_no_label_service_name_or_copy_name_reaches_a_phone_log_line_or_reason(c
     """Directories named after people, services named after them, Self Care copy names, and a CUCM
     fault that quotes one: the log, the holds and the stops name devices, numbers and 8-character
     uuids only. The whole lists and fault text stay in the result, for stdout and the run file."""
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     private = ["Élodie Cœur", "Jean Dupont", "Marie Curie", "Copie Self Care", "Mon répertoire"]
     labels = {X: "Élodie Cœur", Z: "Jean Dupont"}
     fake = PhoneAxl().phone(D1, X).phone(D2, Z).phone(D3, X, Z)
@@ -3346,7 +3359,7 @@ class Timed:
 def test_a_run_writes_the_services_then_each_phone_until_it_is_back_then_the_removals(caplog):
     """3.4's order: the add, then each phone (RisPort before, the POST, polls until it is
     registered with a newer TimeStamp), then the service whose rows went, at zero rows."""
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     fake = office()
     ris = FakeRis(FakeClock())
     timed = Timed(ris.clock)
@@ -3445,7 +3458,7 @@ def test_a_phone_not_registered_before_is_not_waited_for_and_only_three_go_in_a_
     """Nobody can see an unregistered phone come back (3.5 step 6): it is written, not waited for,
     and the run writes 3 such phones at most. A 4th costs its RisPort read only: it is held for
     this run, with no POST and no pace, and the registered phone after it goes on."""
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ris = unregistered(4, then=("back",))
     ran = phones_run(fake, labels={}, ris=ris)
     assert [(r.item.device, r.outcome, r.back) for r in ran.run.results] == [
@@ -3545,8 +3558,8 @@ def test_a_phone_no_poll_could_read_is_not_confirmed_back_and_the_run_stops(what
 
 
 @pytest.mark.parametrize("status, refusal", [
-    pytest.param("401", "CUCM refused Cisco PDM's password (HTTP 401)", id="401"),
-    pytest.param("403", "CUCM refused Cisco PDM: the API user lacks a role (HTTP 403)", id="403"),
+    pytest.param("401", "CUCM refused PDM's password (HTTP 401)", id="401"),
+    pytest.param("403", "CUCM refused PDM: the API user lacks a role (HTTP 403)", id="403"),
 ])
 def test_a_refused_poll_ends_the_wait_at_once_and_stops_the_run(status, refusal):
     fake = office()
@@ -3554,7 +3567,7 @@ def test_a_refused_poll_ends_the_wait_at_once_and_stops_the_run(status, refusal)
     ran = phones_run(fake, ris=ris, whole=True)
     assert ris.times() == [START, START + 20]  # no further query: it would be refused too
     result = ran.report.results[-1]
-    assert (result.outcome, result.reason) == (NOT_CONFIRMED, f"+1 -1 ~1 for {X}, {Z}, {Y}; RisPort refused Cisco "
+    assert (result.outcome, result.reason) == (NOT_CONFIRMED, f"+1 -1 ~1 for {X}, {Z}, {Y}; RisPort refused "
                                                               f"PDM: {D1} not confirmed back")
     assert ran.report.stopped == Stop(REFUSED, f"phone {D1}: {refusal}, on RisPort: nothing more is sent")
 
@@ -3754,7 +3767,7 @@ def test_a_phone_write_the_client_refuses_before_sending_it_is_settled_as_not_se
     """update_phone_services refusing a list before anything was sent (a bug: body_problem lets no
     such list through): the run stops (BUG), and on_write is told that nothing was sent, so the
     job's write-log row and in-flight record are settled, never left in flight."""
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     fake = office()
 
     async def refuse(name, entries):
@@ -3813,7 +3826,7 @@ def test_a_crash_while_the_run_file_is_written_leaves_the_previous_whole_file(tm
 
 
 def test_the_run_file_has_each_phones_lists_on_disk_before_its_post_and_all_it_takes_to_send_them(tmp_path, caplog):
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     fake = office()
     run_file = RunFile(runs_folder(tmp_path / "pdm.db"), actor="command line (jdoe)", digest="0123456789ab",
                        numbers=[X], now=lambda: NOW)
@@ -3841,7 +3854,7 @@ def test_the_run_file_has_each_phones_lists_on_disk_before_its_post_and_all_it_t
                                                                 (REMOVE, DONE)]
     add, first, _, removal = doc["writes"]
     (z_uuid,) = fake.described(Z)
-    assert add["service"] == z_uuid and add["sent"]["serviceDescription"] == f"Cisco PDM: line directory {Z}"
+    assert add["service"] == z_uuid and add["sent"]["serviceDescription"] == f"PDM: line directory {Z}"
     assert add["before"] is None and add["after"]["uuid"] == z_uuid
     assert (first["pkid"], first["model"], first["protocol"], first["numbers"]) == (P1, "Cisco 8845", "SIP", [X, Z, Y])
     assert first["back"] == 20 and first["changes"] == [
@@ -3870,7 +3883,7 @@ def test_a_run_that_writes_nothing_leaves_no_run_file(tmp_path):
 
 
 def test_a_write_whose_record_cannot_be_flushed_is_never_sent(tmp_path, caplog):
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
     blocker = tmp_path / "pdm.db"
     blocker.write_text("")  # the folder cannot be made under a file
     fake = office()
@@ -3938,7 +3951,7 @@ def test_a_phones_after_list_is_in_the_run_file_while_it_restarts(tmp_path):
     pytest.param(lambda: FakeRis(FakeClock()).phone(D1, "never"), NOT_BACK,
                  f"{D1} not registered again within 3 minutes: check it before any other run", id="not-back"),
     pytest.param(lambda: FakeRis(FakeClock()).fail("401", 2), REFUSED,
-                 f"phone {D1}: CUCM refused Cisco PDM's password (HTTP 401), on RisPort: nothing more is sent",
+                 f"phone {D1}: CUCM refused PDM's password (HTTP 401), on RisPort: nothing more is sent",
                  id="refused-poll"),
     pytest.param(lambda: FakeRis(FakeClock()), STORE, None, id="back"),
 ])
@@ -3994,7 +4007,7 @@ def test_a_stop_during_the_services_leaves_every_other_write_for_the_next_run():
 
 
 def test_no_label_service_name_or_copy_name_reaches_the_log_in_a_whole_run(caplog):
-    caplog.set_level(logging.DEBUG, logger="ciscopdm")
+    caplog.set_level(logging.DEBUG, logger="voicepdm")
     private = ["Élodie Cœur", "Jean Dupont", "Mon nom", "Bureau", "Annuaires", "Fournisseurs"]
     fake = office()
     ris = FakeRis(FakeClock()).phone(D2, "never").fail("rate", 2)
@@ -4117,7 +4130,7 @@ def test_a_budget_of_one_query_a_minute_spaces_the_reads_and_the_polls():
 
 
 def test_a_run_file_that_cannot_be_completed_stops_the_run(tmp_path, monkeypatch, caplog):
-    caplog.set_level(logging.ERROR, logger="ciscopdm")
+    caplog.set_level(logging.ERROR, logger="voicepdm")
 
     def full(self, fields):
         raise OSError(28, "No space left on device")
@@ -4300,7 +4313,7 @@ def restored(fake, ris, target, clock=None, **kw):
 
 
 def test_a_restore_sends_the_list_before_back_with_a_phones_checks_and_records_it(tmp_path, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake, ran, path = renamed_run(tmp_path)
     target = lineapply.restore_target(read_run_file(path), D1, path)
     digest = lineapply.restore_digest(target)

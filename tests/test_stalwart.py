@@ -1,9 +1,9 @@
-"""Stalwart address books shared with Cisco PDM (prototype): the JMAP client, the list of
+"""Stalwart address books shared with PDM (prototype): the JMAP client, the list of
 shared books, reading a book, and turning JSContact cards into entries.
 
 FakeStalwart answers as Stalwart 1.0.3-1.1.1 does (read in its source, see the design
-note): the session lists every account that shares something with Cisco PDM;
-AddressBook/get on an owner lists only the books shared with Cisco PDM; an owner that
+note): the session lists every account that shares something with PDM;
+AddressBook/get on an owner lists only the books shared with PDM; an owner that
 shares no book answers accountNotFound, or accountNotSupportedByMethod when it still
 shares a calendar; more than 500 explicit ids answer requestTooLarge; more than 16
 calls in a request is a request-level error.
@@ -21,20 +21,20 @@ from pathlib import Path
 import httpx
 import pytest
 
-from ciscopdm import cli
-from ciscopdm import config as config_mod
-from ciscopdm.config import ConfigError, StalwartConfig, StalwartProblem, stalwart_config
-from ciscopdm.contacts import Contact
-from ciscopdm.secrets import SecretError
-from ciscopdm.stalwart.books import refusal, shared_books
-from ciscopdm.stalwart.cards import Gone, card_contacts, card_name, phone_kind, raw_number, read_book
-from ciscopdm.stalwart.client import JmapClient, MethodError, StalwartAuthError, StalwartError, parse_session
-from ciscopdm.store import Store
+from voicepdm import cli
+from voicepdm import config as config_mod
+from voicepdm.config import ConfigError, StalwartConfig, StalwartProblem, stalwart_config
+from voicepdm.contacts import Contact
+from voicepdm.secrets import SecretError
+from voicepdm.stalwart.books import refusal, shared_books
+from voicepdm.stalwart.cards import Gone, card_contacts, card_name, phone_kind, raw_number, read_book
+from voicepdm.stalwart.client import JmapClient, MethodError, StalwartAuthError, StalwartError, parse_session
+from voicepdm.store import Store
 
 URL = "https://mail.example.test"
-USER = "cisco-pdm@example.test"
+USER = "voice-pdm@example.test"
 PASSWORD = "app_" + "abcdefghijklmnopqrstuvwxyz792013abcd"  # 36 symbols of Stalwart's base32
-OWN = "a"  # Cisco PDM's own account id
+OWN = "a"  # PDM's own account id
 
 
 def card(cid, full=None, phones=None, **extra):
@@ -48,13 +48,13 @@ def card(cid, full=None, phones=None, **extra):
 
 
 class FakeStalwart:
-    """A Stalwart server as Cisco PDM's account sees it."""
+    """A Stalwart server as PDM's account sees it."""
 
     def __init__(self):
         self.password = PASSWORD
         self.requests: list[httpx.Request] = []
         self.calls: list[str] = []
-        # account id -> what Cisco PDM sees there
+        # account id -> what PDM sees there
         self.accounts = {
             "b": {"name": "alice@example.test", "description": "Alice Martin", "read_only": True,
                   "books": {"c1": {"name": "Contacts", "rights": {"mayRead": True}, "cards": []}}},
@@ -104,7 +104,7 @@ class FakeStalwart:
                                                       {"accountIdForPrincipal": OWN, "principalId": OWN}}}}
         for aid, acc in self.accounts.items():
             if not (acc.get("books") or acc.get("calendar") or acc.get("group")):
-                continue  # shares nothing with Cisco PDM: not in the session
+                continue  # shares nothing with PDM: not in the session
             accounts[aid] = {"name": acc["name"], "isPersonal": False, "isReadOnly": acc["read_only"],
                              "accountCapabilities": {"urn:ietf:params:jmap:contacts": {},
                                                      "urn:ietf:params:jmap:principals:owner":
@@ -261,7 +261,7 @@ def test_what_the_blocks_took_is_still_taken_by_the_config_page(tmp_path):
     """The settings the [[stalwart]] blocks accepted, now checked by stalwart_config, and the
     database finds the app password of a name with "-" (its secret name has "_")."""
     cfg = config_mod.load(write_config(tmp_path))
-    server = add_server(cfg, "other-office", "https://mail2.example.test:8443/", "cisco-pdm@example2.test", 300)
+    server = add_server(cfg, "other-office", "https://mail2.example.test:8443/", "voice-pdm@example2.test", 300)
     assert (server.url, server.refresh_seconds, server.secret) == ("https://mail2.example.test:8443", 300,
                                                                    "stalwart_other_office")
     store = Store(cfg.database.path)
@@ -274,8 +274,8 @@ def test_what_the_blocks_took_is_still_taken_by_the_config_page(tmp_path):
         with pytest.raises(StalwartProblem) as problem:
             stalwart_config("lab", url, "p@m.test")
         assert problem.value.field == "url"
-    with pytest.raises(StalwartProblem, match="already logs in as cisco-pdm@example2.test"):
-        add_server(cfg, "other", "https://10.0.0.5", "CISCO-PDM@example2.test")  # one login, another spelling
+    with pytest.raises(StalwartProblem, match="already logs in as voice-pdm@example2.test"):
+        add_server(cfg, "other", "https://10.0.0.5", "VOICE-PDM@example2.test")  # one login, another spelling
 
 
 def test_old_blocks_and_their_secret_files_are_never_read(tmp_path, monkeypatch):
@@ -283,7 +283,7 @@ def test_old_blocks_and_their_secret_files_are_never_read(tmp_path, monkeypatch)
     (or variable), and the command line names the config page instead."""
     (tmp_path / "secrets").mkdir()
     (tmp_path / "secrets" / "stalwart_lab").write_text(PASSWORD, encoding="utf-8")
-    monkeypatch.setenv("CISCO_PDM_STALWART_LAB", PASSWORD)
+    monkeypatch.setenv("VOICE_PDM_STALWART_LAB", PASSWORD)
     cfg = config_mod.load(write_config(tmp_path, f'[[stalwart]]\nname = "lab"\nurl = "{URL}"\nuser = "{USER}"\n'))
     assert any("System > Stalwart Servers" in note for note in cfg.notes)
     with pytest.raises(ConfigError, match=r"no Stalwart server: add one on the config page \(System > Stalwart "
@@ -317,7 +317,7 @@ def test_requests_stay_on_the_configured_server():
 
 def test_a_refused_login_is_not_tried_again_for_an_hour():
     fake = FakeStalwart()
-    fake.password = "app_OTHER"  # Cisco PDM's app password was deleted or changed
+    fake.password = "app_OTHER"  # PDM's app password was deleted or changed
     now = [1000.0]
 
     async def go(client):
@@ -348,7 +348,7 @@ def test_busy_server_and_dropped_connection():
     async def busy(client):
         with pytest.raises(StalwartError, match="busy .*tried again in 30 s"):
             await client.session()
-        with pytest.raises(StalwartError, match="asked Cisco PDM to wait"):
+        with pytest.raises(StalwartError, match="asked PDM to wait"):
             await client.session()  # not sent: the server asked for 30 s
         assert len(fake.requests) == 1
         now[0] += 31
@@ -424,7 +424,7 @@ def test_shared_books_with_owners_and_rights():
         ("b", "c2", "Famille", "alice@example.test", "Alice Martin"),
     ]
     assert found.books[0].rights == frozenset({"mayRead"})
-    # the group Cisco PDM belongs to (owner rights): reported, never read
+    # the group PDM belongs to (owner rights): reported, never read
     assert [(r.account_id, r.owner) for r in found.refused] == [("g", "equipe@example.test")]
     assert "AddressBook/get" in fake.calls and found.unknown == {}  # bob shares a calendar only: no book, no error
     assert found.still_shared("b", "c1") is True
@@ -582,7 +582,7 @@ def test_a_name_in_another_language():
 
 @pytest.fixture
 def stalwart_cfg(tmp_path, monkeypatch):
-    """A Stalwart server set on the config page with Cisco PDM's app password; the command
+    """A Stalwart server set on the config page with PDM's app password; the command
     line's own clients (cli.stalwart_client, reading it from the database) reach `fake`."""
     cfg = config_mod.load(write_config(tmp_path))
     add_server(cfg)
@@ -635,7 +635,7 @@ def test_cli_books_and_show(stalwart_cfg, capsys):
     ]
     assert run_cli(cli.cmd_stalwart_books, cfg, server=None) == 0
     out = capsys.readouterr().out
-    assert "Cisco PDM's account: cisco-pdm@example.test (id a" in out
+    assert "PDM's account: voice-pdm@example.test (id a" in out
     assert "b c1" in out and "'Contacts'" in out and "alice@example.test (Alice Martin)" in out
     assert run_cli(cli.cmd_stalwart_show, cfg, server="lab", account="b", book="c1") == 0
     out = capsys.readouterr().out
@@ -650,13 +650,13 @@ def test_cli_books_and_show(stalwart_cfg, capsys):
 def test_cli_check_line(stalwart_cfg):
     cfg, fake = stalwart_cfg
     line = check_line(cfg)
-    assert line == "lab (https://mail.example.test): OK as cisco-pdm@example.test, 1 book(s) shared by 1 owner(s)"
+    assert line == "lab (https://mail.example.test): OK as voice-pdm@example.test, 1 book(s) shared by 1 owner(s)"
     fake.password = "app_WRONG"
     line = check_line(cfg)
-    assert "ERROR" in line and "refused Cisco PDM's login" in line and PASSWORD not in line
+    assert "ERROR" in line and "refused PDM's login" in line and PASSWORD not in line
     # what to do: a new app password on the config page, or the reset once fixed in Stalwart
     assert ("a new app password saved on the config page (System > Stalwart Servers) ends the pause; once fixed in "
-            "Stalwart otherwise: cisco-pdm stalwart reset") in line
+            "Stalwart otherwise: voice-pdm stalwart reset") in line
 
 
 def test_cli_books_says_what_to_do_after_a_refused_login(stalwart_cfg, capsys):
@@ -664,15 +664,15 @@ def test_cli_books_says_what_to_do_after_a_refused_login(stalwart_cfg, capsys):
     fake.password = "app_" + "k" * 36
     assert run_cli(cli.cmd_stalwart_books, cfg, server="lab") == 1
     err = capsys.readouterr().err
-    assert err.startswith("lab: https://mail.example.test refused Cisco PDM's login")
+    assert err.startswith("lab: https://mail.example.test refused PDM's login")
     assert "a new app password saved on the config page (System > Stalwart Servers) ends the pause" in err
     assert run_cli(cli.cmd_stalwart_books, cfg, server="lab") == 1  # paused: said once, by the client's message
-    assert capsys.readouterr().err.count("cisco-pdm stalwart reset") == 1 and len(fake.requests) == 1
+    assert capsys.readouterr().err.count("voice-pdm stalwart reset") == 1 and len(fake.requests) == 1
 
 
 def test_cli_unknown_server(stalwart_cfg):
     cfg, fake = stalwart_cfg
-    there = r"no Stalwart server named 'x' on the config page \(there are: lab; see \"cisco-pdm stalwart servers\"\)"
+    there = r"no Stalwart server named 'x' on the config page \(there are: lab; see \"voice-pdm stalwart servers\"\)"
     with pytest.raises(ConfigError, match=there):
         run_cli(cli.cmd_stalwart_books, cfg, server="x")
     with pytest.raises(ConfigError, match=there):
@@ -687,17 +687,17 @@ def test_cli_unknown_server(stalwart_cfg):
 def test_cli_servers_lists_what_the_config_page_set(stalwart_cfg, capsys, caplog):
     import logging
 
-    from ciscopdm.stalwart.sync import book_settings
+    from voicepdm.stalwart.sync import book_settings
 
     cfg, fake = stalwart_cfg
     assert run_cli(cli.cmd_stalwart_servers, cfg) == 0
     lines = capsys.readouterr().out.splitlines()
-    assert lines[0].startswith("lab              https://mail.example.test  Cisco PDM's account: cisco-pdm@example.test, "
+    assert lines[0].startswith("lab              https://mail.example.test  PDM's account: voice-pdm@example.test, "
                                "read every 10 min, app password set 20")
     assert lines[0].endswith(" by gbernard, 0 “Stalwart Address Book” source(s)")
-    assert lines[1:] == ["(set on the config page (System > Stalwart Servers); the books shared with Cisco PDM: "
-                         "cisco-pdm stalwart books)"]
-    other = add_server(cfg, "other-office", "https://mail2.example.test:8443", "cisco-pdm@example2.test", 90, by=None)
+    assert lines[1:] == ["(set on the config page (System > Stalwart Servers); the books shared with PDM: "
+                         "voice-pdm stalwart books)"]
+    other = add_server(cfg, "other-office", "https://mail2.example.test:8443", "voice-pdm@example2.test", 90, by=None)
     forget_password(cfg, other)
     store = Store(cfg.database.path)
     try:
@@ -713,8 +713,8 @@ def test_cli_servers_lists_what_the_config_page_set(stalwart_cfg, capsys, caplog
     lines = captured.out.splitlines()
     assert lines[0].startswith("lab ")  # by name
     assert lines[0].endswith(" by gbernard, 2 “Stalwart Address Book” source(s)")
-    assert lines[1].startswith("other-office     https://mail2.example.test:8443  Cisco PDM's account: "
-                               "cisco-pdm@example2.test, read every 90 s, no app password: set it on the config page, "
+    assert lines[1].startswith("other-office     https://mail2.example.test:8443  PDM's account: "
+                               "voice-pdm@example2.test, read every 90 s, no app password: set it on the config page, "
                                "0 “Stalwart Address Book” source(s)")
     assert lines[2] == (f"gone             not on the config page: 1 “Stalwart Address Book” source(s) read by nothing "
                         f"(source {ids[2]}): remove them, or add the server again")
@@ -738,10 +738,10 @@ def test_cli_help_sends_to_the_config_page(capsys):
         helps.append(" ".join(capsys.readouterr().out.split()))
     assert "Servers are added and changed on the config page only" in helps[1]
     assert "no command adds or changes a server" in helps[0] and "System > Stalwart Servers" in helps[0]
-    assert all('as set on the config page (see "cisco-pdm stalwart servers")' in h for h in helps[2:])
+    assert all('as set on the config page (see "voice-pdm stalwart servers")' in h for h in helps[2:])
     for text in [*helps, cli.__doc__]:
         assert "[[stalwart]]" not in text and "secret file" not in text and "refresh_seconds" not in text
-    assert "cisco-pdm stalwart servers" in cli.__doc__ and "System > Stalwart Servers" in cli.__doc__
+    assert "voice-pdm stalwart servers" in cli.__doc__ and "System > Stalwart Servers" in cli.__doc__
 
 
 def test_cli_servers_without_any(tmp_path, capsys):
@@ -774,7 +774,7 @@ def test_cli_a_server_without_an_app_password(stalwart_cfg, capsys):
 
 
 @pytest.mark.parametrize("setup, why", [
-    (lambda f: setattr(f, "ip_allowed", False), "HTTP 403, Cisco PDM's address is not allowed"),
+    (lambda f: setattr(f, "ip_allowed", False), "HTTP 403, PDM's address is not allowed"),
     (lambda f: f.status_next.append((429, {"type": "about:blank", "title": "Too Many Authentication Attempts"}, {})),
      "HTTP 429, too many failed logins"),
 ])
@@ -795,14 +795,14 @@ def test_403_and_auth_bans_pause_like_401(setup, why):
     run(_with(fake, go, clock=lambda: now[0]))
 
 
-def test_the_pause_is_shared_by_every_cisco_pdm_process(tmp_path):
+def test_the_pause_is_shared_by_every_pdm_process(tmp_path):
     fake = FakeStalwart()
     fake.password = "app_" + "B2" * 18
     pause = tmp_path / "stalwart-pause.json"
     now = [1000.0]
     with pytest.raises(StalwartAuthError):
         run(_with(fake, lambda c: c.session(), pause_file=pause, clock=lambda: now[0]))
-    # a second process (cisco-pdm check, a restart): nothing is sent during the pause
+    # a second process (voice-pdm check, a restart): nothing is sent during the pause
     with pytest.raises(StalwartAuthError, match="not sent again"):
         run(_with(fake, lambda c: c.session(), pause_file=pause, clock=lambda: now[0] + 600))
     assert len(fake.requests) == 1
@@ -850,7 +850,7 @@ def test_answers_too_large_or_not_json():
 
 def test_rights_are_decided_per_book():
     fake = FakeStalwart()
-    fake.accounts["b"]["read_only"] = False  # alice also lets Cisco PDM write in a calendar
+    fake.accounts["b"]["read_only"] = False  # alice also lets PDM write in a calendar
     fake.accounts["b"]["books"]["w"] = {"name": "Équipe", "rights": {"mayRead": True, "mayWrite": True}, "cards": []}
     found = run(_with(fake, lambda c: shared_books(c, "lab")))
     assert [b.book_id for b in found.books] == ["c1"]  # the read-only book is read
@@ -861,7 +861,7 @@ def test_rights_are_decided_per_book():
     assert found.still_shared("b", "c1") is False
 
 
-def test_cisco_pdm_without_contact_rights_knows_nothing():
+def test_pdm_without_contact_rights_knows_nothing():
     fake = FakeStalwart()
     session = fake.session
     fake.session = lambda: {**session(), "capabilities": {"urn:ietf:params:jmap:core": {}}}
@@ -887,7 +887,7 @@ def test_owner_names_are_asked_by_id_in_chunks():
 
 
 def test_read_book_refuses_more_than_read_rights_and_unclear_answers():
-    from ciscopdm.stalwart.cards import NotReadOnly
+    from voicepdm.stalwart.cards import NotReadOnly
 
     fake = FakeStalwart()
     fake.accounts["b"]["books"]["c1"]["rights"] = {"mayRead": True, "mayShare": True}
@@ -910,7 +910,7 @@ def test_read_book_when_the_server_caps_query_pages():
 
 
 def test_secrets_must_be_app_passwords(tmp_path):
-    from ciscopdm.stalwart.client import check_app_password
+    from voicepdm.stalwart.client import check_app_password
 
     assert check_app_password(PASSWORD, "s") == PASSWORD
     for bad in ("hunter2", PASSWORD + " ", "app_short", " " + PASSWORD, PASSWORD[:-1], PASSWORD + "a",
@@ -939,7 +939,7 @@ def test_secrets_must_be_app_passwords(tmp_path):
 
 def test_nothing_is_sent_when_the_pause_cannot_be_shared(tmp_path):
     """A pause file that cannot be written (a missing folder, files left by root) would let
-    every process try a refused login: Cisco PDM sends nothing then."""
+    every process try a refused login: PDM sends nothing then."""
     fake = FakeStalwart()
     pause = tmp_path / "missing-dir" / "stalwart-pause.json"
     with pytest.raises(StalwartError, match="nothing is sent"):
@@ -974,7 +974,7 @@ def test_reset_after_the_app_password_is_fixed(tmp_path, capsys):
         run(old_login())  # the app password was deleted in Stalwart
     with pytest.raises(StalwartAuthError, match="System > Stalwart Servers, ends the pause"):
         run(_with(fake, lambda c: c.session(), pause_file=pause))  # a new secret waits too (one login, one pause)
-    from ciscopdm.stalwart.client import reset_pause
+    from voicepdm.stalwart.client import reset_pause
 
     assert reset_pause(pause, "https://MAIL.example.test/", USER) is True  # the admin fixed it
     run(_with(fake, lambda c: c.session(), pause_file=pause))
@@ -982,7 +982,7 @@ def test_reset_after_the_app_password_is_fixed(tmp_path, capsys):
 
 
 def test_a_pause_stamped_in_the_future_lasts_an_hour_from_now(tmp_path):
-    from ciscopdm.stalwart.client import AuthPause
+    from voicepdm.stalwart.client import AuthPause
 
     path = tmp_path / "p.json"
     path.write_text(json.dumps({"k": {"at": 999_999.0, "state": "refused", "reason": "x"}}))  # the clock was ahead
@@ -1023,7 +1023,7 @@ def test_busy_is_honoured_after_a_pause_ended(tmp_path):
     async def go(client):
         with pytest.raises(StalwartError, match="busy"):
             await client.session()
-        with pytest.raises(StalwartError, match="asked Cisco PDM to wait"):
+        with pytest.raises(StalwartError, match="asked PDM to wait"):
             await client.session()
 
     run(_with(fake, go, pause_file=pause, clock=lambda: now[0]))
@@ -1050,7 +1050,7 @@ def test_an_unparsable_api_url():
     assert s.api_path == "/jmap/"
 
 
-def test_a_listed_book_cisco_pdm_cannot_read_is_not_unshared():
+def test_a_listed_book_pdm_cannot_read_is_not_unshared():
     fake = FakeStalwart()
     fake.accounts["b"]["books"]["c1"]["rights"] = {"mayRead": False}  # Read without ReadItems (a CardDAV ACL)
     found = run(_with(fake, lambda c: shared_books(c, "lab")))
@@ -1060,7 +1060,7 @@ def test_a_listed_book_cisco_pdm_cannot_read_is_not_unshared():
 
 def test_a_refusal_names_the_rights_in_words():
     rights = frozenset({"mayRead", "mayShare", "mayWrite", "maySetMetadata"})
-    assert refusal("rights", rights).startswith("Cisco PDM may also write, share, change metadata there (")
+    assert refusal("rights", rights).startswith("PDM may also write, share, change metadata there (")
 
 
 def test_the_phone_cap_counts_kept_numbers_only():
@@ -1119,7 +1119,7 @@ def test_two_wrong_secrets_in_turn_both_wait(tmp_path):
 
 
 def test_only_one_process_makes_the_try_after_the_pause(tmp_path):
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     now = [1000.0]
@@ -1136,7 +1136,7 @@ def test_only_one_process_makes_the_try_after_the_pause(tmp_path):
 
 
 def test_a_release_never_undoes_another_refusal(tmp_path):
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     now = [1000.0]
@@ -1196,12 +1196,12 @@ def test_check_line_counts_kinds_and_notes(stalwart_cfg):
     fake.accounts["b"]["books"]["u"] = {"name": "U", "rights": {"mayRead": False}, "cards": []}
     fake.accounts["b"]["read_only"] = False
     line = check_line(cfg)
-    assert "1 book(s) listed but not readable" in line and "1 note(s)" in line and "cisco-pdm stalwart books" in line
+    assert "1 book(s) listed but not readable" in line and "1 note(s)" in line and "voice-pdm stalwart books" in line
     assert "more than read rights" not in line
 
 
 def test_a_full_disk_sends_nothing(tmp_path, monkeypatch):
-    from ciscopdm.stalwart.client import AuthPause
+    from voicepdm.stalwart.client import AuthPause
 
     def no_space(self, data):
         raise OSError(28, "No space left on device")
@@ -1216,7 +1216,7 @@ def test_a_full_disk_sends_nothing(tmp_path, monkeypatch):
 def test_an_unreadable_file_pauses_every_server(tmp_path):
     import os
 
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     path.write_text("", encoding="utf-8")  # emptied by a crash
@@ -1257,7 +1257,7 @@ def test_cli_reset(stalwart_cfg, capsys):
     assert "not sent again" in check_line(cfg)  # the pause, shared through the file next to the database
     assert run_cli(cli.cmd_stalwart_reset, cfg, server="lab") == 0
     assert capsys.readouterr().out == "lab: the pause after a refused login is ended: the next request tries again\n"
-    assert ": OK as cisco-pdm@example.test" in check_line(cfg)
+    assert ": OK as voice-pdm@example.test" in check_line(cfg)
 
 
 def test_the_stalwart_commands_want_an_absolute_database_path(tmp_path):
@@ -1265,7 +1265,7 @@ def test_the_stalwart_commands_want_an_absolute_database_path(tmp_path):
     database: a relative database.path is refused as soon as a server is used."""
     cfg = config_mod.load(write_config(tmp_path))
     add_server(cfg)
-    relative = dataclasses.replace(cfg, database=dataclasses.replace(cfg.database, path=Path("cisco-pdm.db")))
+    relative = dataclasses.replace(cfg, database=dataclasses.replace(cfg.database, path=Path("voice-pdm.db")))
     with pytest.raises(ConfigError, match="database.path must be an absolute path"):
         cli.stalwart_pause_file(relative)
     store = Store(cfg.database.path)
@@ -1280,7 +1280,7 @@ def test_the_stalwart_commands_want_an_absolute_database_path(tmp_path):
 def test_an_answer_never_ends_a_refusal_stored_after_it_was_sent(tmp_path):
     """Process A (good secret) has a request in flight; process B (an old secret) is refused
     meanwhile. A's answer must not end B's pause: only a claimed try's answer does."""
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     now = [1000.0]
@@ -1300,7 +1300,7 @@ def test_an_answer_never_ends_a_refusal_stored_after_it_was_sent(tmp_path):
 
 
 def test_a_claim_finds_the_pause_ended_meanwhile(tmp_path, monkeypatch):
-    from ciscopdm.stalwart.client import AuthPause
+    from voicepdm.stalwart.client import AuthPause
 
     path = tmp_path / "p.json"
     now = [1000.0]
@@ -1324,7 +1324,7 @@ def test_a_claim_finds_the_pause_ended_meanwhile(tmp_path, monkeypatch):
 def test_an_unreadable_file_is_never_left_missing(tmp_path, monkeypatch):
     import os
 
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     path.write_text("not json", encoding="utf-8")
@@ -1339,7 +1339,7 @@ def test_an_unreadable_file_is_never_left_missing(tmp_path, monkeypatch):
 def test_after_an_unreadable_file_each_login_ends_the_pause_for_itself(tmp_path):
     import os
 
-    from ciscopdm.stalwart.client import AuthPause, PauseWaiting
+    from voicepdm.stalwart.client import AuthPause, PauseWaiting
 
     path = tmp_path / "p.json"
     path.write_text("", encoding="utf-8")
@@ -1357,7 +1357,7 @@ def test_after_an_unreadable_file_each_login_ends_the_pause_for_itself(tmp_path)
 
 
 def test_a_passing_read_failure_is_not_a_corrupt_file(tmp_path, monkeypatch):
-    from ciscopdm.stalwart.client import AuthPause
+    from voicepdm.stalwart.client import AuthPause
 
     path = tmp_path / "p.json"
     path.write_text("{}", encoding="utf-8")

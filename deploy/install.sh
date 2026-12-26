@@ -1,59 +1,59 @@
 #!/usr/bin/env bash
-# Install or update Cisco PDM on Debian 13, on a host set up by cisco-apps. cisco-apps runs it, from Cisco
-# Apps Administration (Software Upgrades > Install/Upgrade) or its command cisco-apps-install (docs/setup.md,
+# Install or update PDM on Debian 13, on a host set up by voice-apps. voice-apps runs it, from
+# Voice Apps Administration (Software Upgrades > Install/Upgrade) or its command voice-apps-install (docs/setup.md,
 # "Install"). By hand, for development, as root, from a copy of the repository:
 #
 #   bash deploy/install.sh [--dry-run] [--host svc.example.net] [--repo URL]
 #
-# cisco-apps comes first, at level 8 or later (its docs/setup.md, "Install"): it installs every Debian
-# package Cisco PDM needs (Python, git, Apache...), Apache's modules, the host's two sites, CUCM's
+# voice-apps comes first, at level 8 or later (its docs/setup.md, "Install"): it installs every Debian
+# package PDM needs (Python, git, Apache...), Apache's modules, the host's two sites, CUCM's
 # images, and the host's login page, https://<host>/, which every application shares. This script checks it
-# (cisco-apps-update --require) and installs no package itself, then adds only Cisco PDM's own pieces: its
+# (voice-apps-update --require) and installs no package itself, then adds only PDM's own pieces: its
 # system user, its code and service, its bootstrap file, its two Apache snippets in the folders of
-# cisco-apps' sites, and its product file (Cisco PDM then uses the shared login, and "Navigation" lists it).
+# voice-apps' sites, and its product file (PDM then uses the shared login, and "Navigation" lists it).
 #
-# Nothing is asked about this host, and no secret file is needed: its name (cisco-apps-update --host;
-# another one: --host), the login, the administrators, CUCM's settings and the time zone are cisco-apps';
-# every other setting is set on Cisco PDM's pages.
+# Nothing is asked about this host, and no secret file is needed: its name (voice-apps-update --host;
+# another one: --host), the login, the administrators, CUCM's settings and the time zone are voice-apps';
+# every other setting is set on PDM's pages.
 #
-# It copies its own copy of the repository to /opt/cisco-pdm/src; run alone, without one, it clones --repo
+# It copies its own copy of the repository to /opt/voice-pdm/src; run alone, without one, it clones --repo
 # there, or updates that clone. Each time:
 #   - the host's name is checked before anything is changed: once installed, it is the one of
-#     /etc/cisco-pdm/config.toml (web.admin_base_url; another --host is refused);
-#   - /etc/cisco-pdm/config.toml is left as it is;
-#   - the systemd unit is replaced by Cisco PDM's (the one it replaces is kept as cisco-pdm.service.old;
-#     local changes go in "systemctl edit cisco-pdm");
-#   - an Apache snippet or the product file that differs from Cisco PDM's is shown, and replaced (kept as
+#     /etc/voice-pdm/config.toml (web.admin_base_url; another --host is refused);
+#   - /etc/voice-pdm/config.toml is left as it is;
+#   - the systemd unit is replaced by PDM's (the one it replaces is kept as voice-pdm.service.old;
+#     local changes go in "systemctl edit voice-pdm");
+#   - an Apache snippet or the product file that differs from PDM's is shown, and replaced (kept as
 #     .bak) unless you say no: the shared login needs them;
-#   - cisco-pdm is restarted, apache2 only if Cisco PDM's snippets or www-data's groups changed;
-#   - "cisco-pdm check --login" tells, at the end, whether the shared login answers.
+#   - voice-pdm is restarted, apache2 only if PDM's snippets or www-data's groups changed;
+#   - "voice-pdm check --login" tells, at the end, whether the shared login answers.
 #
 # --dry-run: says what each step would do, changes nothing (it may be run as any user).
 
 set -euo pipefail
 
-REPO_URL="https://github.com/darkponay/cisco-pdm.git"
-PREFIX=/opt/cisco-pdm
+REPO_URL="https://github.com/darkponay/voice-pdm.git"
+PREFIX=/opt/voice-pdm
 SRC=$PREFIX/src
 VENV=$PREFIX/venv
-STATE=/var/lib/cisco-pdm
-ETC=/etc/cisco-pdm
+STATE=/var/lib/voice-pdm
+ETC=/etc/voice-pdm
 CONFIG=$ETC/config.toml
-UNIT=/etc/systemd/system/cisco-pdm.service
+UNIT=/etc/systemd/system/voice-pdm.service
 APACHE=/etc/apache2
-# cisco-apps, the host's foundation, and the level of it Cisco PDM relies on (cisco-apps'
-# docs/developers/contract.md, "Levels"): level 8, the pages' kit (its library draws Cisco PDM's pages, with
+# voice-apps, the host's foundation, and the level of it PDM relies on (voice-apps'
+# docs/developers/contract.md, "Levels"): level 8, the pages' kit (its library draws PDM's pages, with
 # the images of CUCM they use), the shared login and CUCM's settings (level 6), and every Debian package
-# Cisco PDM needs (level 3).
-CISCO_APPS=/usr/local/sbin/cisco-apps-update
-CISCO_APPS_LEVEL=8
-CISCO_APPS_CLIENT=/opt/cisco-apps/src/client   # the library, installed in Cisco PDM's own environment
-CISCO_APPS_CLI=/opt/cisco-apps/venv/bin/cisco-apps
-APPS=/etc/cisco-apps.d
-PRODUCT=$APPS/cisco-pdm.toml             # Cisco PDM's product file: the shared login and its menu
-SITE=""                                  # cisco-apps' sites: $SITE (80) and $SITE-ssl (443), as
-                                         # cisco-apps-update --site names them; set by cisco_apps()
-APPS_HOST=""                             # the host's name, as cisco-apps has it (--host)
+# PDM needs (level 3).
+VOICE_APPS=/usr/local/sbin/voice-apps-update
+VOICE_APPS_LEVEL=8
+VOICE_APPS_CLIENT=/opt/voice-apps/src/client   # the library, installed in PDM's own environment
+VOICE_APPS_CLI=/opt/voice-apps/venv/bin/voice-apps
+APPS=/etc/voice-apps.d
+PRODUCT=$APPS/voice-pdm.toml             # PDM's product file: the shared login and its menu
+SITE=""                                  # voice-apps' sites: $SITE (80) and $SITE-ssl (443), as
+                                         # voice-apps-update --site names them; set by voice_apps()
+APPS_HOST=""                             # the host's name, as voice-apps has it (--host)
 EXAMPLE_HOST_RE='svc\.example\.net'      # the host name written in deploy/apache/*.conf
 EXAMPLE_SITE_RE='\bsvc\b'                # and its sites' name, there too (svc.d/, svc-ssl.d/...)
 
@@ -122,11 +122,11 @@ valid_host() {  # an ASCII host name with at least one dot (the names phones and
     [[ $1 =~ ^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$ ]]
 }
 
-valid_site() {  # the name of cisco-apps' sites (the host's first label)
+valid_site() {  # the name of voice-apps' sites (the host's first label)
     [[ $1 =~ ^[a-z0-9][a-z0-9-]*$ ]]
 }
 
-# ----- 1. the system, cisco-apps and the host's name ----------------------------------
+# ----- 1. the system, voice-apps and the host's name ----------------------------------
 
 check_system() {
     say "Checking the system"
@@ -150,57 +150,57 @@ check_system() {
         fi
     fi
     if [ ! -d /run/systemd/system ]; then
-        [ "$DRY_RUN" = 1 ] || die "systemd is not running here: Cisco PDM runs as a systemd service"
+        [ "$DRY_RUN" = 1 ] || die "systemd is not running here: PDM runs as a systemd service"
         warn "systemd is not running here"
     fi
 }
 
-# cisco-apps: installed first, at the level Cisco PDM relies on (checked before any change: without it,
-# git, Python or Apache may be missing). The name of its sites, where Cisco PDM's snippets go, is the
+# voice-apps: installed first, at the level PDM relies on (checked before any change: without it,
+# git, Python or Apache may be missing). The name of its sites, where PDM's snippets go, is the
 # one it gives (never worked out here), and so is its host's name.
-cisco_apps() {
-    say "cisco-apps, the host's foundation (system packages, Apache and its sites, CUCM's images): level $CISCO_APPS_LEVEL or later"
-    local need="install or upgrade cisco-apps to level $CISCO_APPS_LEVEL first (its docs/setup.md, \"Install\" or \"Upgrade\")"
-    if [ ! -x "$CISCO_APPS" ]; then
-        [ "$DRY_RUN" = 1 ] || die "$need: $CISCO_APPS is not there"
-        warn "$need: $CISCO_APPS is not there"
+voice_apps() {
+    say "voice-apps, the host's foundation (system packages, Apache and its sites, CUCM's images): level $VOICE_APPS_LEVEL or later"
+    local need="install or upgrade voice-apps to level $VOICE_APPS_LEVEL first (its docs/setup.md, \"Install\" or \"Upgrade\")"
+    if [ ! -x "$VOICE_APPS" ]; then
+        [ "$DRY_RUN" = 1 ] || die "$need: $VOICE_APPS is not there"
+        warn "$need: $VOICE_APPS is not there"
         note "without --dry-run: it stops here"
         return
     fi
     local version
-    version=$("$CISCO_APPS" --version 2>/dev/null | head -n 1 || true)
-    if "$CISCO_APPS" --require "$CISCO_APPS_LEVEL" >/dev/null 2>&1; then
-        note "${version:-cisco-apps}: installed"
+    version=$("$VOICE_APPS" --version 2>/dev/null | head -n 1 || true)
+    if "$VOICE_APPS" --require "$VOICE_APPS_LEVEL" >/dev/null 2>&1; then
+        note "${version:-voice-apps}: installed"
     else
-        [ "$DRY_RUN" = 1 ] || die "$need: Cisco PDM needs its level $CISCO_APPS_LEVEL or later (${version:-an older cisco-apps})"
-        warn "$need: Cisco PDM needs its level $CISCO_APPS_LEVEL or later (${version:-an older cisco-apps})"
+        [ "$DRY_RUN" = 1 ] || die "$need: PDM needs its level $VOICE_APPS_LEVEL or later (${version:-an older voice-apps})"
+        warn "$need: PDM needs its level $VOICE_APPS_LEVEL or later (${version:-an older voice-apps})"
         note "without --dry-run: it stops here"
     fi
-    SITE=$("$CISCO_APPS" --site 2>/dev/null || true)
-    APPS_HOST=$(lower "$("$CISCO_APPS" --host 2>/dev/null || true)")
+    SITE=$("$VOICE_APPS" --site 2>/dev/null || true)
+    APPS_HOST=$(lower "$("$VOICE_APPS" --host 2>/dev/null || true)")
     if ! valid_site "$SITE"; then
-        [ "$DRY_RUN" = 1 ] || die "cisco-apps-update --site names no site ('$SITE'): check cisco-apps' install"
-        warn "cisco-apps-update --site names no site ('$SITE')"
+        [ "$DRY_RUN" = 1 ] || die "voice-apps-update --site names no site ('$SITE'): check voice-apps' install"
+        warn "voice-apps-update --site names no site ('$SITE')"
         SITE=""
         return
     fi
     note "its sites: $SITE (port 80) and $SITE-ssl (port 443), for ${APPS_HOST:-its host}"
 }
 
-# An upgrade from 0.1 deletes Cisco PDM's own CUCM settings as the new version first opens the database, and that cannot
-# be undone: while CUCM is not set up in cisco-apps, or does not answer cisco-apps with these settings (a certificate or
+# An upgrade from 0.1 deletes PDM's own CUCM settings as the new version first opens the database, and that cannot
+# be undone: while CUCM is not set up in voice-apps, or does not answer voice-apps with these settings (a certificate or
 # a password it no longer has), every phone would lose its directories. So asked before any change. (A first install
-# waits for cisco-apps' setup wizard.) Nothing is asked of CUCM.
+# waits for voice-apps' setup wizard.) Nothing is asked of CUCM.
 cucm_set_up() {
     compgen -G "$STATE/*.db" >/dev/null || return 0
-    say "CUCM's settings, which Cisco PDM now takes from cisco-apps"
+    say "CUCM's settings, which PDM now takes from voice-apps"
     local answer
-    if answer=$(cd / && runuser -u cisco-apps -- "$CISCO_APPS_CLI" settings --ready 2>&1); then
+    if answer=$(cd / && runuser -u voice-apps -- "$VOICE_APPS_CLI" settings --ready 2>&1); then
         note "$answer"
         return
     fi
     printf '%s\n' "$answer" | sed 's/^/    /'
-    local need="CUCM must work in cisco-apps first (above): without it, the phones would lose their directories"
+    local need="CUCM must work in voice-apps first (above): without it, the phones would lose their directories"
     [ "$DRY_RUN" = 1 ] || die "$need. Nothing was changed"
     warn "$need"
     note "without --dry-run: it stops here"
@@ -208,7 +208,7 @@ cucm_set_up() {
 
 # The host's name, before anything is changed (the bootstrap file and Apache's snippets are written
 # for it), never asked: once installed, the one of the bootstrap file's web.admin_base_url (another
-# --host is refused); else --host, else cisco-apps' host. Always in lower case.
+# --host is refused); else --host, else voice-apps' host. Always in lower case.
 find_host() {
     say "The host's name"
     local found=""
@@ -224,24 +224,24 @@ find_host() {
     fi
     if [ -n "$found" ]; then
         if [ -n "$HOST" ] && [ "$HOST" != "$found" ]; then
-            die "Cisco PDM is installed for $found (web.admin_base_url in $CONFIG), not $HOST: to move it, edit web.admin_base_url there first"
+            die "PDM is installed for $found (web.admin_base_url in $CONFIG), not $HOST: to move it, edit web.admin_base_url there first"
         fi
         HOST=$found
         note "$HOST (web.admin_base_url in $CONFIG)"
     else
         HOST=${HOST:-$APPS_HOST}
         [ -n "$HOST" ] ||
-            die "no host name: cisco-apps-update --host gives none; give one with --host, e.g. --host svc.example.net"
+            die "no host name: voice-apps-update --host gives none; give one with --host, e.g. --host svc.example.net"
     fi
     valid_host "$HOST" || die "not a full host name: '$HOST' (give one with --host, e.g. --host svc.example.net)"
     if [ -z "$SITE" ]; then
         SITE=${HOST%%.*}
-        note "cisco-apps' sites taken as $SITE and $SITE-ssl (the host's first label) for this dry run"
+        note "voice-apps' sites taken as $SITE and $SITE-ssl (the host's first label) for this dry run"
     fi
     if [ -n "$APPS_HOST" ] && [ "$HOST" != "$APPS_HOST" ]; then
-        warn "cisco-apps' sites $SITE and $SITE-ssl are for $APPS_HOST, Cisco PDM's addresses for $HOST: a ServerAlias of theirs must name $HOST"
+        warn "voice-apps' sites $SITE and $SITE-ssl are for $APPS_HOST, PDM's addresses for $HOST: a ServerAlias of theirs must name $HOST"
     fi
-    note "Cisco PDM's addresses: http://$HOST/pdm/phone/ (the phones), https://$HOST/pdm/ (the config page)"
+    note "PDM's addresses: http://$HOST/pdm/phone/ (the phones), https://$HOST/pdm/ (the config page)"
 }
 
 # ----- 2. where the code comes from -------------------------------------------
@@ -252,21 +252,21 @@ FROM=clone      # copy: from the repository this script is in; clone: git clone/
 CODE=$SRC       # where the files below are read from (config.example.toml, deploy/...)
 
 find_code() {
-    if [ -f "$CHECKOUT/pyproject.toml" ] && grep -q '^name = "cisco-pdm"' "$CHECKOUT/pyproject.toml"; then
+    if [ -f "$CHECKOUT/pyproject.toml" ] && grep -q '^name = "voice-pdm"' "$CHECKOUT/pyproject.toml"; then
         FROM=copy
         CODE=$CHECKOUT
     fi
 }
 
-# No Debian package step: cisco-apps' level 3 installed every one Cisco PDM needs (python3, python3-venv,
+# No Debian package step: voice-apps' level 3 installed every one PDM needs (python3, python3-venv,
 # apache2, ssl-cert, git, sudo...), and the host's packages are its business alone.
 
 system_user() {
-    say "The cisco-pdm system user"
-    if getent passwd cisco-pdm >/dev/null 2>&1; then
-        note "cisco-pdm exists"
+    say "The voice-pdm system user"
+    if getent passwd voice-pdm >/dev/null 2>&1; then
+        note "voice-pdm exists"
     else
-        run useradd --system --user-group --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin cisco-pdm
+        run useradd --system --user-group --home-dir "$STATE" --no-create-home --shell /usr/sbin/nologin voice-pdm
     fi
 }
 
@@ -306,7 +306,7 @@ copy_code() {
         note "would copy $CHECKOUT to $SRC.new with tar"
     else
         # Never the local configuration or data a test checkout may hold (.gitignore): a
-        # config.toml, secrets/, a cisco-pdm.db (its secret table holds passwords).
+        # config.toml, secrets/, a voice-pdm.db (its secret table holds passwords).
         tar -C "$CHECKOUT" --exclude=.git --exclude=.venv --exclude=__pycache__ --exclude='*.egg-info' \
             --exclude=./build --exclude=./dist --exclude=./config.toml --exclude=./secrets \
             --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' --exclude='*.db.bak*' \
@@ -324,25 +324,25 @@ copy_code() {
 python_env() {
     say "The Python environment: $VENV"
     if ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))' >/dev/null 2>&1; then
-        [ "$DRY_RUN" = 1 ] || die "Cisco PDM needs Python 3.11 or later (python3, which cisco-apps installs)"
-        warn "Cisco PDM needs Python 3.11 or later: python3 is missing here, or older"
+        [ "$DRY_RUN" = 1 ] || die "PDM needs Python 3.11 or later (python3, which voice-apps installs)"
+        warn "PDM needs Python 3.11 or later: python3 is missing here, or older"
     fi
     [ -x "$VENV/bin/python" ] || run python3 -m venv "$VENV"
     # pip builds in $SRC: run from there again (a git clone, updated), setuptools reuses its build/ and
     # never removes a file from it, so a module deleted upstream would stay in the wheel.
-    run rm -rf "$SRC/build" "$CISCO_APPS_CLIENT/build"
-    # cisco-apps' library first, from its folder: it is on no package index.
-    run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$CISCO_APPS_CLIENT"
+    run rm -rf "$SRC/build" "$VOICE_APPS_CLIENT/build"
+    # voice-apps' library first, from its folder: it is on no package index.
+    run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$VOICE_APPS_CLIENT"
     run "$VENV/bin/pip" install --quiet --disable-pip-version-check --upgrade "$SRC"
-    run ln -sfn "$VENV/bin/cisco-pdm" /usr/local/bin/cisco-pdm
-    note "the command line: sudo -u cisco-pdm cisco-pdm ... (as the cisco-pdm user)"
+    run ln -sfn "$VENV/bin/voice-pdm" /usr/local/bin/voice-pdm
+    note "the command line: sudo -u voice-pdm voice-pdm ... (as the voice-pdm user)"
 }
 
 # ----- 3. the database and the bootstrap file ---------------------------------
 
 state_dir() {
-    say "The database folder: $STATE (0700, cisco-pdm)"
-    run install -d -m 700 -o cisco-pdm -g cisco-pdm "$STATE"
+    say "The database folder: $STATE (0700, voice-pdm)"
+    run install -d -m 700 -o voice-pdm -g voice-pdm "$STATE"
 }
 
 bootstrap_file() {
@@ -365,10 +365,10 @@ bootstrap_file() {
     } > "$TMP/config.toml"
     note "the database, the socket, and the config page's address: https://$HOST/pdm"
     note "(every other setting is set on the config page)"
-    run install -m 640 -o root -g cisco-pdm "$TMP/config.toml" "$CONFIG"
+    run install -m 640 -o root -g voice-pdm "$TMP/config.toml" "$CONFIG"
 }
 
-# ----- 4. the shared login (cisco-apps) ------------------------------------------
+# ----- 4. the shared login (voice-apps) ------------------------------------------
 
 # put NEW DEST: the file NEW at DEST (0644, root). A DEST that differs is shown, and replaced (kept as
 # DEST.bak) unless the admin says no: nobody could log in with an older one. Sets WROTE=1 when it writes DEST.
@@ -382,7 +382,7 @@ put() {
     elif cmp -s "$new" "$dest"; then
         note "$dest: unchanged"
     else
-        note "$dest differs from Cisco PDM's version:"
+        note "$dest differs from PDM's version:"
         diff -u "$dest" "$new" | sed 's/^/      /' | head -n 80 || true
         if ask "Replace $dest (kept as $dest.bak)?" y; then
             run cp -p "$dest" "$dest.bak"
@@ -390,23 +390,23 @@ put() {
             PLACED+=("bak $dest")
             WROTE=1
         else
-            warn "$dest: kept as it is; Cisco PDM's login may not work with it"
+            warn "$dest: kept as it is; PDM's login may not work with it"
         fi
     fi
 }
 
-# Cisco PDM's product file (cisco-apps has Cisco PDM's preset: its name, its address), then
-# cisco-apps-update, which opens the login's private socket to Cisco PDM and fetches CUCM's missing images.
+# PDM's product file (voice-apps has PDM's preset: its name, its address), then
+# voice-apps-update, which opens the login's private socket to PDM and fetches CUCM's missing images.
 shared_login() {
-    say "The shared login, https://$HOST/: Cisco PDM's product file $PRODUCT"
-    local file=$CODE/deploy/cisco-apps/cisco-pdm.toml
+    say "The shared login, https://$HOST/: PDM's product file $PRODUCT"
+    local file=$CODE/deploy/voice-apps/voice-pdm.toml
     if [ ! -f "$file" ]; then
         note "would write $PRODUCT (not there yet: the code is cloned first)"
     else
         put "$file" "$PRODUCT"
     fi
-    if ! run "$CISCO_APPS"; then
-        warn "cisco-apps-update failed (above): nobody may be able to log in to Cisco PDM yet; run $CISCO_APPS once fixed"
+    if ! run "$VOICE_APPS"; then
+        warn "voice-apps-update failed (above): nobody may be able to log in to PDM yet; run $VOICE_APPS once fixed"
     fi
 }
 
@@ -414,33 +414,33 @@ shared_login() {
 
 service() {
     say "The systemd unit: $UNIT"
-    local unit=$CODE/deploy/systemd/cisco-pdm.service
+    local unit=$CODE/deploy/systemd/voice-pdm.service
     if [ ! -f "$unit" ]; then
         note "would install $unit (not there yet: the code is cloned first)"
     elif [ -f "$UNIT" ] && cmp -s "$unit" "$UNIT"; then
         note "unchanged"
     else
         if [ -f "$UNIT" ]; then
-            note "replaced by Cisco PDM's version; the old one is kept as $UNIT.old"
-            note "(local changes belong in a drop-in: systemctl edit cisco-pdm)"
+            note "replaced by PDM's version; the old one is kept as $UNIT.old"
+            note "(local changes belong in a drop-in: systemctl edit voice-pdm)"
             run cp -p "$UNIT" "$UNIT.old"
         fi
         run install -m 644 "$unit" "$UNIT"
     fi
     run systemctl daemon-reload
-    run systemctl enable cisco-pdm
-    run systemctl restart cisco-pdm
+    run systemctl enable voice-pdm
+    run systemctl restart voice-pdm
     if [ "$DRY_RUN" = 1 ]; then
         return
     fi
     # Where it listens, as the kept config.toml says (an existing install may use another socket,
     # or TCP: listen_socket = "").
-    # Up for 3 s in a row: on its very first start it takes CUCM's settings from cisco-apps, stops (status 75), and
+    # Up for 3 s in a row: on its very first start it takes CUCM's settings from voice-apps, stops (status 75), and
     # systemd starts it again 5 s later.
     local i sock up=0
     sock=$(sed -n 's|^[[:space:]]*listen_socket[[:space:]]*=[[:space:]]*"\([^"]*\)".*|\1|p' "$CONFIG" | head -n 1)
     for i in $(seq 1 90); do
-        if { [ -z "$sock" ] || [ -S "$sock" ]; } && systemctl is-active --quiet cisco-pdm; then
+        if { [ -z "$sock" ] || [ -S "$sock" ]; } && systemctl is-active --quiet voice-pdm; then
             up=$((up + 1))
         else
             up=0
@@ -449,13 +449,13 @@ service() {
         sleep 0.5
     done
     if [ "$up" -lt 6 ]; then
-        journalctl -u cisco-pdm -n 30 --no-pager || true
-        die "Cisco PDM did not start (above: its last log lines; systemctl status cisco-pdm)"
+        journalctl -u voice-pdm -n 30 --no-pager || true
+        die "PDM did not start (above: its last log lines; systemctl status voice-pdm)"
     fi
     note "running, listening on ${sock:-the TCP address of $CONFIG}"
 }
 
-# ----- 6. Apache: Cisco PDM's snippets in cisco-apps' sites ------------------------
+# ----- 6. Apache: PDM's snippets in voice-apps' sites ------------------------
 
 # place FILE DEST: deploy/apache/FILE, written for $HOST and $SITE, at DEST (see put).
 place() {
@@ -472,44 +472,44 @@ place() {
     put "$new" "$dest"
 }
 
-# Only Cisco PDM's own pieces: cisco-apps enabled the modules and the sites, and made their folders.
+# Only PDM's own pieces: voice-apps enabled the modules and the sites, and made their folders.
 apache() {
-    say "Apache: Cisco PDM's snippets in the folders of cisco-apps' sites $SITE (port 80) and $SITE-ssl (port 443)"
+    say "Apache: PDM's snippets in the folders of voice-apps' sites $SITE (port 80) and $SITE-ssl (port 443)"
     local folder
     for folder in "$APACHE/$SITE.d" "$APACHE/$SITE-ssl.d"; do
         if [ ! -d "$folder" ]; then
-            [ "$DRY_RUN" = 1 ] || die "$folder is not there: cisco-apps makes it (its deploy/install.sh)"
-            warn "$folder is not there (cisco-apps makes it): without --dry-run, it stops here"
+            [ "$DRY_RUN" = 1 ] || die "$folder is not there: voice-apps makes it (its deploy/install.sh)"
+            warn "$folder is not there (voice-apps makes it): without --dry-run, it stops here"
         fi
     done
-    if id -nG www-data 2>/dev/null | tr ' ' '\n' | grep -x cisco-pdm >/dev/null; then
-        note "www-data is in the cisco-pdm group (it opens Cisco PDM's socket)"
+    if id -nG www-data 2>/dev/null | tr ' ' '\n' | grep -x voice-pdm >/dev/null; then
+        note "www-data is in the voice-pdm group (it opens PDM's socket)"
     else
-        run usermod -aG cisco-pdm www-data
+        run usermod -aG voice-pdm www-data
         APACHE_CHANGED=1
     fi
     WROTE=0
     PLACED=()
-    place cisco-pdm.conf "$APACHE/$SITE.d/cisco-pdm.conf"
-    place cisco-pdm-ssl.conf "$APACHE/$SITE-ssl.d/cisco-pdm-ssl.conf"
+    place voice-pdm.conf "$APACHE/$SITE.d/voice-pdm.conf"
+    place voice-pdm-ssl.conf "$APACHE/$SITE-ssl.d/voice-pdm-ssl.conf"
     [ "$WROTE" = 0 ] || APACHE_CHANGED=1
     if [ "$APACHE_CHANGED" = 0 ]; then
         note "nothing changed: apache2 is not restarted"
         return
     fi
     if ! run apache2ctl configtest; then
-        # Cisco PDM shares this Apache: never leave it a configuration it refuses.
+        # PDM shares this Apache: never leave it a configuration it refuses.
         [ ${#PLACED[@]} -gt 0 ] ||
-            die "Apache refuses its configuration (above; not Cisco PDM's snippets: unchanged): apache2 was not restarted"
+            die "Apache refuses its configuration (above; not PDM's snippets: unchanged): apache2 was not restarted"
         take_back
         run apache2ctl configtest || true
-        die "Apache refused Cisco PDM's snippets (above): they were taken back, apache2 was not restarted"
+        die "Apache refused PDM's snippets (above): they were taken back, apache2 was not restarted"
     fi
     run systemctl restart apache2   # a restart, not a reload: www-data's new group
 }
 
 # take_back: Apache refused what put wrote. Each file it replaced comes back from its .bak; each
-# new one is removed (as Cisco UMB's installer does).
+# new one is removed (as UMB's installer does).
 take_back() {
     local entry dest
     for entry in "${PLACED[@]}"; do
@@ -526,35 +526,35 @@ take_back() {
 
 # ----- 7. the login answers ----------------------------------------------------------
 
-# As Cisco PDM's own user: cisco-apps opens the private socket a few seconds after cisco-apps-update.
+# As PDM's own user: voice-apps opens the private socket a few seconds after voice-apps-update.
 # --login: nothing is asked of CUCM, whose password must not be tried again and again.
 check_login() {
-    say "The shared login, seen from Cisco PDM"
-    local command=("$VENV/bin/cisco-pdm" -c "$CONFIG" check --login) i answer=""
+    say "The shared login, seen from PDM"
+    local command=("$VENV/bin/voice-pdm" -c "$CONFIG" check --login) i answer=""
     if [ "$DRY_RUN" = 1 ]; then
-        printf '    would run: runuser -u cisco-pdm --'
+        printf '    would run: runuser -u voice-pdm --'
         printf ' %q' "${command[@]}"
         printf '\n'
         return
     fi
     for i in $(seq 1 10); do
-        if answer=$(cd / && runuser -u cisco-pdm -- "${command[@]}" 2>&1); then
+        if answer=$(cd / && runuser -u voice-pdm -- "${command[@]}" 2>&1); then
             note "it answers"
             case $answer in
                 *"not set up yet"*)
-                    warn "CUCM is not set up yet on Cisco Apps Administration: until then the phones have no directory" ;;
+                    warn "CUCM is not set up yet on Voice Apps Administration: until then the phones have no directory" ;;
             esac
             return
         fi
         sleep "$CHECK_PAUSE"
     done
     printf '%s\n' "$answer" | sed 's/^/    /'
-    warn "the shared login does not answer Cisco PDM (above): systemctl status cisco-apps"
+    warn "the shared login does not answer PDM (above): systemctl status voice-apps"
 }
 
 main() {
     check_system
-    cisco_apps
+    voice_apps
     cucm_set_up
     find_code
     find_host
@@ -570,9 +570,9 @@ main() {
     apache
     check_login
     say "Done"
-    note "Log in at https://$HOST/ and choose Cisco Phone Directories Manager in Navigation. The first time, once"
-    note "CUCM is set on Cisco Apps Administration: Start Processing on System > Directory Sync Jobs writes the line"
-    note "directories' IP Phone Services (the documentation, \"Directory sync\"). Then: sudo -u cisco-pdm cisco-pdm check."
+    note "Log in at https://$HOST/ and choose Phone Directories Manager in Navigation. The first time, once"
+    note "CUCM is set on Voice Apps Administration: Start Processing on System > Directory Sync Jobs writes the line"
+    note "directories' IP Phone Services (the documentation, \"Directory sync\"). Then: sudo -u voice-pdm voice-pdm check."
 }
 
 main

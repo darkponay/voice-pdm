@@ -1,7 +1,7 @@
 import pytest
 
-from ciscopdm.contacts import Contact, contact_number, fold, kind_of
-from ciscopdm.sources.csvfile import CsvError, parse_csv
+from voicepdm.contacts import Contact, contact_number, fold, kind_of
+from voicepdm.sources.csvfile import CsvError, parse_csv
 
 
 def test_simple_list_semicolon_excel_encoding():

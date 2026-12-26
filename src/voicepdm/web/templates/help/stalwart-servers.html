@@ -1,0 +1,56 @@
+<h2>Stalwart Servers</h2>
+<p>System > Stalwart Servers lists the Stalwart mail servers PDM reads address books from. PDM
+has its own account on each server and reads only the address books their owners share with that account,
+read-only: no master account, and PDM never sees a user's password. A shared address book then becomes
+a source of a directory: see <a href="{{ help_url }}/stalwart-books">Stalwart Address Book</a>.</p>
+
+<h3>Find and List Stalwart Servers</h3>
+<p>Lists the servers with their Name, Address, PDM Account, Read Interval, the number of address books
+shared with PDM, the sources that use them, and their State (when last read, "never read", in error,
+or "paused: Stalwart refuses the app password"). The search row looks in the name, the address or the
+account. Add New adds a server; Delete Selected deletes the ticked ones, after a page that lists them with their
+sources.</p>
+
+<h3>Stalwart Server Configuration</h3>
+{%- import "voiceapps/fields.html" as kit with context %}
+{{ kit.descriptions(fields) }}
+<p>Real-time Status shows the server's state: its last successful read, the account Stalwart sees, the shared address
+books, the sources that read them, and when the server was added and modified.</p>
+
+<h3>Buttons</h3>
+<dl>
+  <dt>Save</dt>
+  <dd>Saves the server. The service uses it within seconds: no restart is needed. A new account or app password is
+    tested at once.</dd>
+  <dt>Test Connection</dt>
+  <dd>Connects to the server now with the saved account and app password, and says what Stalwart answered.</dd>
+  <dt>Delete</dt>
+  <dd>After a confirmation page that lists them, deletes the server, its app password and its Stalwart Address
+    Book sources with their entries (they are someone's own contacts, and nothing would read them any
+    more). The address books stay in Stalwart.</dd>
+  <dt>Add New</dt>
+  <dd>Opens an empty page to add another server.</dd>
+</dl>
+
+<h3>Refused app passwords</h3>
+<p>Stalwart bans an address after many failed logins. When Stalwart refuses the app password, PDM tries
+it again only once an hour, and the sources keep their entries. Save a new app password on the server's page
+to lift the pause at once.</p>
+
+<h3>Setting up a server</h3>
+<ol>
+  <li>A Stalwart administrator creates PDM's account and allows directory queries (Sharing >
+    allowDirectoryQueries), so that owners can find PDM's account when they share.</li>
+  <li>With that account, create an app password in Stalwart, limited to reading address books and to
+    PDM's IP address.</li>
+  <li>Add the server here, then Test Connection.</li>
+  <li>Each owner shares an address book with PDM's account, read-only.</li>
+  <li>Add each book as a Stalwart Address Book source of an additional directory (Add a New Source on its
+    page).</li>
+</ol>
+
+<h3>Related Topics</h3>
+<ul>
+  <li><a href="{{ help_url }}/stalwart-books">Stalwart Address Book</a></li>
+  <li><a href="{{ help_url }}/sources">Sources</a></li>
+</ul>

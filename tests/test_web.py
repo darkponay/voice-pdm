@@ -1,33 +1,33 @@
 """The config page (admins only): the host's common login, CSRF, directories, CSV uploads. What every
 application does alike (who may see a page, Logout, the inactivity box) is tested with the library, in
-cisco-apps; here, that Cisco PDM uses it."""
+voice-apps; here, that PDM uses it."""
 
 import dataclasses
 import re
 
 import pytest
-from ciscoapps_client import COOKIE, forms, texts
-from ciscoapps_client.reading import read
-from ciscoapps_client.testing import APPS, FakeCiscoApps
+from voiceapps_client import COOKIE, forms, texts
+from voiceapps_client.reading import read
+from voiceapps_client.testing import APPS, FakeVoiceApps
 from starlette.testclient import TestClient
 
-from ciscopdm import config
-from ciscopdm.server import create_app
-from ciscopdm.sources.csvfile import skipped_note
-from ciscopdm.web import views
-from ciscopdm.web.views import MAX_SMALL, MAX_UPLOAD, AdminViews
+from voicepdm import config
+from voicepdm.server import create_app
+from voicepdm.sources.csvfile import skipped_note
+from voicepdm.web import views
+from voicepdm.web.views import MAX_SMALL, MAX_UPLOAD, AdminViews
 from tests.test_phone import EXAMPLE, make_state
 
 SITE = "https://testserver"
-LOGIN = f"{SITE}/?app=cisco-pdm"  # the host's login page, Cisco PDM chosen
+LOGIN = f"{SITE}/?app=voice-pdm"  # the host's login page, PDM chosen
 BASE = "https://testserver/ui"
 ORIGIN = {"Origin": "https://testserver"}
 CSV = "Nom;Téléphone\nDupont Jean;01 23 45 67 89\nMartin Paul;06 12 34 56 78\n".encode()
 
 
 def web_state(tmp_path, fake=None, socket=True):
-    """Cisco PDM's state with its config page at BASE; cisco-apps is `fake`."""
-    fake = fake or FakeCiscoApps("cisco-pdm", password=True)
+    """PDM's state with its config page at BASE; voice-apps is `fake`."""
+    fake = fake or FakeVoiceApps("voice-pdm", password=True)
     state = make_state(tmp_path, socket=socket, apps=fake.client())
     state.cfg = dataclasses.replace(state.cfg, web=dataclasses.replace(state.cfg.web, admin_base_url=BASE))
     return state
@@ -36,15 +36,15 @@ def web_state(tmp_path, fake=None, socket=True):
 def browser(state, admin, fake):
     """A browser behind Apache's HTTPS site; login() gives it a session of `fake`."""
     client = TestClient(create_app(state, run_jobs=False, admin=admin), base_url=SITE,
-                        headers={"X-Cisco-Pdm-Https": "1"}, follow_redirects=False)
+                        headers={"X-Voice-Pdm-Https": "1"}, follow_redirects=False)
     client.fake = fake
     return client
 
 
 @pytest.fixture
 def web(tmp_path):
-    """(the browser, the state, the stand-in for cisco-apps, the views)"""
-    fake = FakeCiscoApps("cisco-pdm", password=True)
+    """(the browser, the state, the stand-in for voice-apps, the views)"""
+    fake = FakeVoiceApps("voice-pdm", password=True)
     state = web_state(tmp_path, fake)
     admin = AdminViews(state)
     yield browser(state, admin, fake), state, fake, admin
@@ -52,7 +52,7 @@ def web(tmp_path):
 
 
 def login(client, user="gbernard", name="Gabriel Bernard", **more):
-    """Somebody logs in on the host's login page, and lands on Cisco PDM's home page."""
+    """Somebody logs in on the host's login page, and lands on PDM's home page."""
     if COOKIE in client.cookies:
         client.cookies.delete(COOKIE)
     client.cookies.set(COOKIE, client.fake.log_in(user, name, **more), domain="testserver.local", path="/")
@@ -72,15 +72,15 @@ SCRIPT_TAG = r'<script src="https://testserver/ui/static/{name}\.js\?v=[0-9a-f]{
 
 
 def no_inline_script(text):
-    """The CSP allows the two scripts of cisco-apps' library, the inactivity box's and the lists', by their addresses:
+    """The CSP allows the two scripts of voice-apps' library, the inactivity box's and the lists', by their addresses:
     a page holds no other script, and nothing inline."""
-    for name in ("idle", "ciscoapps"):
+    for name in ("idle", "voiceapps"):
         text = re.sub(SCRIPT_TAG.format(name=name), "", text, count=1)
     return "<script" not in text
 
 
 def page(client, path, **params):
-    """A page as its reader sees it (ciscoapps_client.reading)."""
+    """A page as its reader sees it (voiceapps_client.reading)."""
     return read(client.get(path, params=params or None))
 
 
@@ -114,13 +114,13 @@ def test_plain_http_is_refused(web):
     client, *_ = web
     login(client)
     for path in ("/ui/", "/ui/about", "/ui/go?to=lines", "/ui/session"):
-        assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403, path
+        assert client.get(path, headers={"X-Voice-Pdm-Https": ""}).status_code == 403, path
 
 
 def test_https_header_is_trusted_only_from_the_socket_or_a_proxy(tmp_path):
     state = web_state(tmp_path, socket=False)
     app = create_app(state, run_jobs=False, admin=AdminViews(state))
-    headers = {"X-Cisco-Pdm-Https": "1"}
+    headers = {"X-Voice-Pdm-Https": "1"}
     outsider = TestClient(app, base_url=SITE, client=("192.0.2.9", 5000), follow_redirects=False)
     assert outsider.get("/ui/about", headers=headers).status_code == 403
     proxy = TestClient(app, base_url=SITE, client=("127.0.0.1", 5000), follow_redirects=False)
@@ -139,7 +139,7 @@ def test_the_login_is_the_hosts(web):
     assert home.status_code == 200 and "gbernard" in read(home).root.first("div", id="topnavbar").text
     assert "frame-ancestors 'none'" in home.headers["content-security-policy"]
     assert home.headers["cache-control"] == "no-store"
-    # No page asks for a password of CUCM, and nothing of the login is Cisco PDM's.
+    # No page asks for a password of CUCM, and nothing of the login is PDM's.
     assert 'type="password"' not in home.text and client.post("/ui/login", headers=ORIGIN).status_code == 405
     lines = client.get("/ui/n/")
     for number in ("+33140000101", "+33199009101", "+33140000900", "+33140000102"):
@@ -156,14 +156,14 @@ def test_an_administrator_no_more_loses_access_at_the_next_click(web):
     assert client.get("/ui/n/").headers["location"] == f"{LOGIN}&ended=1"
 
 
-def test_while_cisco_apps_does_not_answer_the_pages_say_so_and_the_phones_go_on(web):
+def test_while_voice_apps_does_not_answer_the_pages_say_so_and_the_phones_go_on(web):
     client, _, fake, _ = web
     login(client)
     fake.down = True
     response = client.get("/ui/n/")
     assert response.status_code == 503 and "common login of this server does not answer" in response.text
     health = client.get("/health")
-    assert health.status_code == 200 and health.json()["login (cisco-apps)"] == "does not answer"
+    assert health.status_code == 200 and health.json()["login (voice-apps)"] == "does not answer"
     phone = client.get("/phone/dir?name=SEP000000000001&d=33140000101", headers={"X-Forwarded-For": "10.1.1.1"})
     assert "Contact 000" in phone.text
     fake.down = False
@@ -171,19 +171,19 @@ def test_while_cisco_apps_does_not_answer_the_pages_say_so_and_the_phones_go_on(
 
 
 class RefusedAxl:
-    """Cisco PDM's AXL client while CUCM refuses its password."""
+    """PDM's AXL client while CUCM refuses its password."""
 
     def auth_retry_in(self):
         return 600.0
 
 
-def test_the_pages_say_when_cisco_pdm_will_try_cucm_again(web):
+def test_the_pages_say_when_pdm_will_try_cucm_again(web):
     client, state, *_ = web
     login(client)
     state.axl = RefusedAxl()
     (notice,) = [text for kind, text in page(client, "/ui/n/").status if kind == "warning"]
-    assert "CUCM refuses the password of the account cisco-apps-api" in notice and "will try again at" in notice
-    assert "Cisco Apps Administration, System > CUCM Settings" in notice  # where to save the new one
+    assert "CUCM refuses the password of the account voice-apps-api" in notice and "will try again at" in notice
+    assert "Voice Apps Administration, System > CUCM Settings" in notice  # where to save the new one
 
 
 def test_logout_logs_out_of_every_application(web):
@@ -346,22 +346,22 @@ def test_a_body_too_large_for_a_form_without_a_file_is_not_read(web):
         assert response.status_code == 413, path
 
 
-def test_the_files_of_the_pages_are_at_cisco_pdms_address(web):
-    """The library's style sheet and scripts, and Cisco PDM's own sheet after it, named with their version: a new one is not
-    hidden by the browser's copy. CUCM's favicon, at the address where Apache serves cisco-apps' copy of CUCM's images."""
+def test_the_files_of_the_pages_are_at_pdms_address(web):
+    """The library's style sheet and scripts, and PDM's own sheet after it, named with their version: a new one is not
+    hidden by the browser's copy. CUCM's favicon, at the address where Apache serves voice-apps' copy of CUCM's images."""
     client, *_ = web
     login(client)
     root = page(client, "/ui/about").root
     sheets = [n.attrs["href"] for n in root.all("link", rel="stylesheet")]
     scripts = [n.attrs["src"] for n in root.all("script")]
-    assert [s.split("?")[0] for s in sheets] == [f"{BASE}/static/ciscoapps.css", f"{BASE}/static/cisco-pdm.css"]
-    assert sorted(s.split("?")[0] for s in scripts) == [f"{BASE}/static/ciscoapps.js", f"{BASE}/static/idle.js"]
+    assert [s.split("?")[0] for s in sheets] == [f"{BASE}/static/voiceapps.css", f"{BASE}/static/voice-pdm.css"]
+    assert sorted(s.split("?")[0] for s in scripts) == [f"{BASE}/static/idle.js", f"{BASE}/static/voiceapps.js"]
     for address in (*sheets, *scripts):
         response = client.get(address.removeprefix(SITE))
         assert response.status_code == 200 and len(address.rsplit("?v=", 1)[1]) == 12, address
     response = client.get(sheets[1].removeprefix(SITE))
     assert response.headers["content-type"].startswith("text/css") and ".association" in response.text
-    assert response.content == client.get("/ui/static/cisco-pdm.css").content
+    assert response.content == client.get("/ui/static/voice-pdm.css").content
     assert root.first("link", rel="icon").attrs["href"] == f"{BASE}/static/cucm/favicon.ico"
 
 
@@ -415,7 +415,7 @@ def test_rendered_pages_carry_a_form_token(web):
 
 
 def test_admin_url_checks():
-    from ciscopdm.config import ConfigError, _admin_url
+    from voicepdm.config import ConfigError, _admin_url
 
     _admin_url("https://svc.example.net/pdm")
     _admin_url("https://svc.example.net:8443")
@@ -424,12 +424,12 @@ def test_admin_url_checks():
             _admin_url(bad)
 
 
-# ----- Cisco PDM's address, CUCM's images, navigation, Find and List, multi-select ------------------
+# ----- PDM's address, CUCM's images, navigation, Find and List, multi-select ------------------
 
 
-def test_cisco_pdm_serves_no_cucm_image_apache_does(web):
+def test_pdm_serves_no_cucm_image_apache_does(web):
     """The pages name CUCM's images under <web.admin_base_url>/static/cucm/, which Apache serves from
-    cisco-apps' folder (deploy/apache/cisco-pdm-ssl.conf): Cisco PDM itself has no such route, and
+    voice-apps' folder (deploy/apache/voice-pdm-ssl.conf): PDM itself has no such route, and
     never asks CUCM for them."""
     client, _, _, admin = web
     login(client)
@@ -446,7 +446,7 @@ def test_navigation_is_the_hosts_menu(web):
     response = login(client)
     options = read(response).root.first("div", id="topnavbar").all("option")
     assert [(o.attrs["value"], o.text) for o in options] == [(a["key"], a["name"]) for a in APPS]
-    assert [o.attrs["value"] for o in options if "selected" in o.attrs] == ["cisco-pdm"]
+    assert [o.attrs["value"] for o in options if "selected" in o.attrs] == ["voice-pdm"]
     assert "Installed Applications" not in response.text
 
 
@@ -524,7 +524,7 @@ def test_pages_have_no_inline_style(web):
     login(client)
     state.store.add_source("+33140000101", "csv", "A", contacts=[])
     policy = client.get("/ui/about").headers["content-security-policy"]
-    assert f"script-src {BASE}/static/idle.js {BASE}/static/ciscoapps.js;" in policy and "style-src 'self';" in policy
+    assert f"script-src {BASE}/static/idle.js {BASE}/static/voiceapps.js;" in policy and "style-src 'self';" in policy
     for path in ("/ui/n/", "/ui/n/33140000101", "/ui/n/33999999999"):
         text = client.get(path).text
         assert " style=" not in text and no_inline_script(text) and text.count("<script") == 2
@@ -570,7 +570,7 @@ def test_the_grey_toolbar_is_shown_only_with_items(web):
         assert page(client, path).toolbar != [], path
 
 
-def test_the_menus_are_cisco_pdms(web):
+def test_the_menus_are_pdms(web):
     """As in CUCM, a title only opens its menu: the items lead to the pages (the library draws them)."""
     client, *_ = web
     login(client)

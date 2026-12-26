@@ -1,0 +1,16 @@
+/* What PDM's pages have and no other application's: a directory's page in two columns, as CUCM's Phone
+   Configuration. Everything else is the kit's (voiceapps.css). */
+
+.columns { display: flex; align-items: flex-start; }
+.columns .association { flex: none; box-sizing: border-box; width: 341px; }
+.columns .column { flex: 1; min-width: 0; }
+
+.association .content-grid { width: 100%; }
+.association .content-grid td { height: 26px; padding: 2px 8px; }
+.association .content-grid td:first-child { width: 14px; }
+
+/* Too narrow for two columns: one above the other. */
+@media (max-width: 1100px) {
+  .columns { display: block; }
+  .columns .association { width: auto; }
+}

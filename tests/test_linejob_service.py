@@ -18,10 +18,10 @@ from zoneinfo import ZoneInfo
 import pytest
 from starlette.testclient import TestClient
 
-from ciscopdm import store
-from ciscopdm.cucm import linejob
-from ciscopdm.cucm.lineapply import lock_path
-from ciscopdm.cucm.linejob import (
+from voicepdm import store
+from voicepdm.cucm import linejob
+from voicepdm.cucm.lineapply import lock_path
+from voicepdm.cucm.linejob import (
     HEARTBEAT_MAX_SECONDS,
     MOVED,
     START_CLI,
@@ -34,9 +34,9 @@ from ciscopdm.cucm.linejob import (
     line_settings,
     utc_text,
 )
-from ciscopdm.filelock import FileLock, LockTaken
-from ciscopdm.server import create_app
-from ciscopdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LineJob, LinePass
+from voicepdm.filelock import FileLock, LockTaken
+from voicepdm.server import create_app
+from voicepdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LineJob, LinePass
 from tests.test_phone import make_state
 from tests.test_web import login, web  # noqa: F401 - pytest fixture
 
@@ -86,20 +86,20 @@ def run(coro):
 
 
 def test_the_installation_is_a_digest_of_the_machine_id_the_host_name_and_the_databases_path(tmp_path, monkeypatch):
-    base = installation(tmp_path / "cisco-pdm.db", machine_id="m1", host="pdm")
+    base = installation(tmp_path / "voice-pdm.db", machine_id="m1", host="pdm")
     assert len(base) == 16 and int(base, 16) >= 0
-    assert installation(tmp_path / "cisco-pdm.db", machine_id="m1", host="pdm") == base
-    for other in (installation(tmp_path / "cisco-pdm.db", machine_id="m2", host="pdm"),
-                  installation(tmp_path / "cisco-pdm.db", machine_id="m1", host="pdm2"),
-                  installation(tmp_path / "copy" / "cisco-pdm.db", machine_id="m1", host="pdm")):
+    assert installation(tmp_path / "voice-pdm.db", machine_id="m1", host="pdm") == base
+    for other in (installation(tmp_path / "voice-pdm.db", machine_id="m2", host="pdm"),
+                  installation(tmp_path / "voice-pdm.db", machine_id="m1", host="pdm2"),
+                  installation(tmp_path / "copy" / "voice-pdm.db", machine_id="m1", host="pdm")):
         assert other != base
     machine = tmp_path / "machine-id"
     machine.write_text("m1\n", encoding="ascii")
     monkeypatch.setattr(linejob, "MACHINE_ID", machine)
     monkeypatch.setattr(linejob.socket, "gethostname", lambda: "pdm")
-    assert installation(tmp_path / "cisco-pdm.db") == base  # /etc/machine-id, the host name
+    assert installation(tmp_path / "voice-pdm.db") == base  # /etc/machine-id, the host name
     monkeypatch.setattr(linejob, "MACHINE_ID", tmp_path / "none")
-    assert installation(tmp_path / "cisco-pdm.db") == installation(tmp_path / "cisco-pdm.db", machine_id="")
+    assert installation(tmp_path / "voice-pdm.db") == installation(tmp_path / "voice-pdm.db", machine_id="")
 
 
 def job_state(**kw):
@@ -328,7 +328,7 @@ def test_start_is_refused_while_a_command_line_run_holds_the_lock_or_the_lock_ca
 
 
 def test_start_stores_the_state_under_the_lock_then_lifts_the_brake_and_wakes_the_job(state, monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     job = state.line_services()
     run(job.brake(REASON))
     state.store.add_line_hold(store.LINE_HOLD_FAULT, "its write got a SOAP fault", device="SEP000000000001")
@@ -367,7 +367,7 @@ def test_a_start_that_cannot_be_stored_is_refused_and_the_job_stays_stopped(stat
 
 
 def test_stop_halts_the_job_here_first_then_stores_it_and_one_not_stored_still_holds_here(state, monkeypatch, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     run(state.start_line_job(ADMIN))
     job = state.line_services()
     assert run(state.stop_line_job(ADMIN)) is None
@@ -378,7 +378,7 @@ def test_stop_halts_the_job_here_first_then_stores_it_and_one_not_stored_still_h
     run(state.start_line_job(ADMIN))
     monkeypatch.setattr(state.store, "stop_line_job", failing)
     assert run(state.stop_line_job(ADMIN)) == ("the Stop could not be stored (OperationalError): the job is stopped "
-                                               "until Cisco PDM restarts")
+                                               "until PDM restarts")
     assert job.halted and state.store.line_job().started
     assert "the Stop by gbernard could not be stored (OperationalError)" in caplog.text
 
@@ -452,8 +452,8 @@ def warning_line(state, at, reason):
     zone = state.shared.timezone
     tz = ZoneInfo(zone) if zone else None
     when = datetime.fromtimestamp(at, tz or UTC).astimezone(tz).strftime("%H:%M")
-    return (f"Directory sync stopped by Cisco PDM at {when}: {reason}. See System > Directory Sync Jobs (Find and List "
-            "Jobs), then Start Processing.")
+    return (f"Directory sync stopped by Phone Directories Manager at {when}: {reason}. "
+            "See System > Directory Sync Jobs (Find and List Jobs), then Start Processing.")
 
 
 PAGES = ("/ui/n/", "/ui/s/", "/ui/about", "/ui/n/33140000101")
@@ -464,12 +464,12 @@ def test_every_admin_page_shows_the_brake_while_it_holds_and_none_after_a_start_
     login(client)
     state.store.set_label("+33140000101", NAME)
     at = time.time() - 3600
-    state.store.stop_line_job(LINE_BY_PDM, REASON, now=at)  # a brake stored before a restart of Cisco PDM
+    state.store.stop_line_job(LINE_BY_PDM, REASON, now=at)  # a brake stored before a restart of PDM
     run(state.reload_line_state())
     for path in PAGES:
         page = text(client.get(path))
         assert warning_line(state, at, REASON) in page, path
-        assert page.count("Directory sync stopped by Cisco PDM") == 1
+        assert page.count("Directory sync stopped by Phone Directories Manager") == 1
     state.store.start_line_job(ADMIN, "here")
     run(state.reload_line_state())
     assert "Directory sync stopped" not in text(client.get("/ui/n/"))

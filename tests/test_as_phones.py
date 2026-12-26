@@ -3,8 +3,8 @@ person has several numbers, the number as it is dialed, never reformatted."""
 
 import dataclasses
 
-from ciscopdm.contacts import Contact
-from ciscopdm.phone.index import phone_name, same_name_counts
+from voicepdm.contacts import Contact
+from voicepdm.phone.index import phone_name, same_name_counts
 from tests.test_phone import get, state  # noqa: F401 - pytest fixture
 from tests.test_web import login, page, web  # noqa: F401 - pytest fixture
 

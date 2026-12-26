@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from ciscopdm import config
+from voicepdm import config
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "config.example.toml"
 
@@ -14,7 +14,7 @@ def test_example_config_loads():
     cfg = config.load(EXAMPLE)
     assert cfg.notes == ()
     assert set(cfg.origins.values()) == {"default"}
-    assert cfg.cucm.risport_nodes == ()  # the publisher, which cisco-apps gives (shared.py)
+    assert cfg.cucm.risport_nodes == ()  # the publisher, which voice-apps gives (shared.py)
     assert cfg.general.default_region == "FR"
     assert cfg.cucm.device_ownership == "both"
     assert cfg.phones.mra_policy == "reject"
@@ -71,15 +71,15 @@ def test_host_names_are_checked(tmp_path):
 
 
 def test_ipv6_publisher_url_is_bracketed():
-    from ciscopdm.cucm.axl import AxlClient
+    from voicepdm.cucm.axl import AxlClient
 
     assert AxlClient("fd00::10", "u", "p").url == "https://[fd00::10]:8443/axl/"
 
 
 def test_web_and_phones_checks(tmp_path):
-    cfg = _load(tmp_path, '[web]\nlisten_socket = "/run/cisco-pdm/http.sock"\n',
+    cfg = _load(tmp_path, '[web]\nlisten_socket = "/run/voice-pdm/http.sock"\n',
                 {"phones.device_prefixes": ["sep", "ATA"]})
-    assert cfg.web.listen_socket == "/run/cisco-pdm/http.sock" and cfg.phones.device_prefixes == ("SEP", "ATA")
+    assert cfg.web.listen_socket == "/run/voice-pdm/http.sock" and cfg.phones.device_prefixes == ("SEP", "ATA")
     with pytest.raises(config.ConfigError, match="absolute path"):
         _load(tmp_path, '[web]\nlisten_socket = "http.sock"\n')
     with pytest.raises(config.ConfigError, match="device_prefixes"):
@@ -160,7 +160,7 @@ def test_devices_left_out_of_line_services(tmp_path):
 
 
 def test_an_old_ad_section_is_ignored_and_reported(tmp_path):
-    """Cisco PDM no longer reads AD: a configuration that still has [ad] keeps working."""
+    """PDM no longer reads AD: a configuration that still has [ad] keeps working."""
     cfg = _load(tmp_path, '[ad]\nservers = ["dc1.example.net"]\nbind_dn = "x"\nsurprise = 1\n')
     assert not hasattr(cfg, "ad") and len(cfg.notes) == 1 and "[ad] is ignored" in cfg.notes[0]
     assert _load(tmp_path).notes == ()
@@ -170,10 +170,10 @@ def test_an_old_ad_section_is_ignored_and_reported(tmp_path):
 
 # A bootstrap file as an install has it (every page setting is in its database).
 INSTALLED = """[database]
-path = "/var/lib/cisco-pdm/cisco-pdm.db"
+path = "/var/lib/voice-pdm/voice-pdm.db"
 
 [web]
-listen_socket = "/run/cisco-pdm/http.sock"
+listen_socket = "/run/voice-pdm/http.sock"
 listen_host = "127.0.0.1"
 listen_port = 8085
 trusted_proxies = ["127.0.0.1", "::1"]
@@ -183,12 +183,12 @@ admin_base_url = "https://svc.example.net/pdm"
 # A file of an older version: page settings, the secrets folder and a CA file.
 OLD = """[general]
 default_region = "BE"
-secrets_dir = "/etc/cisco-pdm/secrets"
+secrets_dir = "/etc/voice-pdm/secrets"
 
 [cucm]
 publisher = "old-pub.example.net"
 api_user = "old-api"
-ca_file = "/etc/cisco-pdm/cucm-ca.pem"
+ca_file = "/etc/voice-pdm/cucm-ca.pem"
 device_ownership = "owner"
 
 [phones]
@@ -204,7 +204,7 @@ timezone = "Europe/Paris"
 def test_the_removed_login_domain_is_ignored_in_the_file_and_refused_from_the_database(tmp_path):
     """web.login_domain is gone: an old file that still sets it loads, with a note; a
     database still holding it would be refused, so the upgrade (store schema 19) deletes it.
-    So are CUCM's settings, the administrators and the time zone (schema 20): cisco-apps'."""
+    So are CUCM's settings, the administrators and the time zone (schema 20): voice-apps'."""
     path = tmp_path / "config.toml"
     path.write_text(INSTALLED + 'login_domain = "example.net"\n', encoding="utf-8")
     cfg = config.load(path)
@@ -224,9 +224,9 @@ def test_an_installed_bootstrap_file_loads_with_no_note(tmp_path):
     path.write_text(INSTALLED, encoding="utf-8")
     cfg = config.load(path)
     assert cfg.notes == () and set(cfg.origins.values()) == {"default"}
-    assert cfg.web.listen_socket == "/run/cisco-pdm/http.sock"
+    assert cfg.web.listen_socket == "/run/voice-pdm/http.sock"
     assert cfg.web.admin_base_url == "https://svc.example.net/pdm"
-    assert str(cfg.database.path).replace("\\", "/") == "/var/lib/cisco-pdm/cisco-pdm.db"
+    assert str(cfg.database.path).replace("\\", "/") == "/var/lib/voice-pdm/voice-pdm.db"
     settings = {"cucm.device_ownership": "owner", "web.phone_base_url": "http://svc.example.net/pdm"}
     cfg = config.load(path, settings)
     assert cfg.notes == () and cfg.cucm.device_ownership == "owner"
@@ -253,10 +253,10 @@ def test_page_settings_in_the_file_are_ignored_and_reported(tmp_path):
         "them from config.toml (set them there first if they are not set yet).")
     notes = {re.match(r"config\.toml still sets ([a-z_.]+)", note).group(1): note for note in cfg.notes[1:]}
     assert set(notes) == {"general.secrets_dir", "cucm.publisher", "cucm.api_user", "cucm.ca_file", "web.timezone"}
-    assert "no secret file is read" in notes["general.secrets_dir"] and "(/etc/cisco-pdm/secrets)" in notes["general.secrets_dir"]
+    assert "no secret file is read" in notes["general.secrets_dir"] and "(/etc/voice-pdm/secrets)" in notes["general.secrets_dir"]
     assert "cucm.publisher = old-pub.example.net: ignored" in notes["cucm.publisher"]
     for key in ("cucm.publisher", "cucm.api_user", "cucm.ca_file", "web.timezone"):
-        assert "Cisco Apps Administration" in notes[key], key
+        assert "Voice Apps Administration" in notes[key], key
 
     # The database's values are used, the file's never.
     cfg = config.load(path, {"cucm.risport_nodes": ["sub.example.net"], "phones.language": "de"})

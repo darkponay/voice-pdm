@@ -3,14 +3,14 @@
 import logging
 
 import pytest
-from ciscoapps_client import texts
-from ciscoapps_client.reading import read
+from voiceapps_client import texts
+from voiceapps_client.reading import read
 
-from ciscopdm import cli
-from ciscopdm.contacts import Contact
-from ciscopdm.sources import manual
-from ciscopdm.sources.manual import ManualError, parse_manual
-from ciscopdm.store import SourceChanged, Store
+from voicepdm import cli
+from voicepdm.contacts import Contact
+from voicepdm.sources import manual
+from voicepdm.sources.manual import ManualError, parse_manual
+from voicepdm.store import SourceChanged, Store
 from tests.conftest import K1
 from tests.test_cli import make, run
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
@@ -202,7 +202,7 @@ def test_a_shared_directory_logs_what_changed_and_flags_premium_numbers(web, cap
     client, state, _, admin = web
     state.store.add_shared("Fournisseurs")
     login(client)
-    with caplog.at_level(logging.INFO, logger="ciscopdm.web.views"):
+    with caplog.at_level(logging.INFO, logger="voicepdm.web.views"):
         done = post(client, admin, f"/ui/s/{K1}/src/new", kind="manual", text="Voyance;08 99 23 45 67\nPlombier;04 72 00 00 00")
     assert "1 premium-rate number in this text" in " ".join(text for _, text in after(client, done).status)
     assert any("changed additional directory" in r.getMessage() and "+33899234567" in r.getMessage() for r in caplog.records)

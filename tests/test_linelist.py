@@ -2,13 +2,13 @@
 
 import re
 
-from ciscoapps_client import lists, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import lists, texts
+from voiceapps_client.reading import read
 
-from ciscopdm.store import DirectoryRow
-from ciscopdm.web import linelist, views
-from ciscopdm.web.linelist import SEARCH_FIELDS, line_rows
-from ciscopdm.web.views import LINE_COLUMNS
+from voicepdm.store import DirectoryRow
+from voicepdm.web import linelist, views
+from voicepdm.web.linelist import SEARCH_FIELDS, line_rows
+from voicepdm.web.views import LINE_COLUMNS
 from tests.conftest import K1
 from tests.test_access import INV
 from tests.test_web import BASE, ORIGIN, csrf_of, login, new_form, page, web  # noqa: F401 - pytest fixture
@@ -217,7 +217,7 @@ def test_a_directory_whose_line_came_back_is_not_deleted(web):
     # A crafted form cannot name a directory with a line either.
     left_over(state, "+33140000101")
     row = next(d for d in state.store.directories() if d.number == "+33140000101")
-    from ciscopdm.web.views import _directory_row_key
+    from voicepdm.web.views import _directory_row_key
 
     client.post("/ui/n/delete", headers=ORIGIN, data={"csrf": csrf_of(admin), "form": new_form(admin), "action": "yes",
                                                       "selected": _directory_row_key(row)})
@@ -260,8 +260,8 @@ def test_nothing_is_an_orphan_while_the_profiles_lines_are_unread():
 def test_a_profile_fault_is_noted_and_blocks_deleting():
     import asyncio
 
-    from ciscopdm.cucm import soap
-    from ciscopdm.cucm.inventory import load_inventory
+    from voicepdm.cucm import soap
+    from voicepdm.cucm.inventory import load_inventory
     from tests.test_inventory import FakeAxl
 
     class NoProfiles(FakeAxl):

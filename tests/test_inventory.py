@@ -1,4 +1,4 @@
-from ciscopdm.cucm.inventory import CONTROLLED_SQL, DEVICE_SQL, EM_SQL, build_inventory
+from voicepdm.cucm.inventory import CONTROLLED_SQL, DEVICE_SQL, EM_SQL, build_inventory
 
 
 def row(device, owner=None, index=None, dn=None, part=None, mask=None, model="Cisco 8845"):
@@ -165,8 +165,8 @@ def test_load_inventory_falls_back_only_when_cucm_rejects_the_em_query():
 
     import pytest
 
-    from ciscopdm.cucm import soap
-    from ciscopdm.cucm.inventory import load_inventory
+    from voicepdm.cucm import soap
+    from voicepdm.cucm.inventory import load_inventory
 
     inv = asyncio.run(load_inventory(FakeAxl(), "FR"))
     assert inv.device("SEP000000000001").em_user == "dlee" and inv.notes == ()

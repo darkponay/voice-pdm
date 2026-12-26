@@ -1,5 +1,5 @@
 """The line directories' CUCM IP Phone Services: who has which number, and the plan of what
-Cisco PDM would write in CUCM (read-only: nothing is written)."""
+PDM would write in CUCM (read-only: nothing is written)."""
 
 import argparse
 import asyncio
@@ -8,13 +8,14 @@ from dataclasses import replace
 
 import pytest
 
-from ciscopdm import cli
-from ciscopdm.cucm import lineservices, soap
-from ciscopdm.cucm.axl import UPDATE_FIELDS
-from ciscopdm.cucm.lineservices import (
+from voicepdm import cli
+from voicepdm.cucm import lineservices, soap
+from voicepdm.cucm.axl import UPDATE_FIELDS
+from voicepdm.cucm.lineservices import (
     CARRIERS_SQL,
     NO_SERVICES,
     NOT_DESK,
+    OLD_DESCRIPTION,
     PROVISIONING_SQL,
     SERVICE_PRODUCTS_SQL,
     ServiceChange,
@@ -26,10 +27,11 @@ from ciscopdm.cucm.lineservices import (
     provisioning_lines,
     read_carriers,
     service_description,
+    service_descriptions,
     update_fields,
     wanted_service,
 )
-from ciscopdm.cucm.services import SUBSCRIPTIONS_SQL, build_services, directory_key, line_number, line_service_url
+from voicepdm.cucm.services import SUBSCRIPTIONS_SQL, build_services, directory_key, line_number, line_service_url
 from tests.conftest import K1
 from tests.test_services import URL, device_pkid, service_row, sub_row
 
@@ -66,10 +68,15 @@ def carriers(rows=LINES):
 
 
 def own_row(uuid, number, name=None, **kw):
-    """Cisco PDM's own service for a number, as a first pass leaves it."""
+    """PDM's own service for a number, as a first pass leaves it."""
     name = name or number
     row = service_row(uuid, name, line_service_url(URL, number), **kw)
     return row | {"priority": "50", "asciiname": name, "description": service_description(number)}
+
+
+def old_row(uuid, number, name=None, **kw):
+    """The same, made before 0.3.0: CUCM keeps the description of that time."""
+    return own_row(uuid, number, name, **kw) | {"description": OLD_DESCRIPTION + number}
 
 
 def own_sub(uuid, device, number, name=None, **kw):
@@ -103,7 +110,7 @@ def test_line_services_are_kept_apart_from_the_additional_directories():
     assert set(found.by_key) == {K1} and set(found.by_number) == {"+33140000101"}
     (svc,) = found.line_services("+33140000101")
     assert svc.number == "+33140000101" and svc.key is None and svc.priority == 50
-    assert svc.description == "Cisco PDM: line directory +33140000101"
+    assert svc.description == "PDM: line directory +33140000101"
     assert [s.device for s in found.line_subscribers("+33140000101")] == ["SEP000000000001"]
     assert found.subscribers(K1)[0].number is None and found.line_subscribers(K1) == ()
 
@@ -144,7 +151,7 @@ def test_a_first_plan_adds_one_service_per_number_and_subscribes_its_devices():
         ("+33140000101", "Bureau"), ("+33140000102", "+33140000102"), ("+33140000444", "+33140000444"),
         ("+33140000900", "+33140000900")]
     assert plan.add[0].wanted.url == line_service_url(URL, "+33140000101")
-    assert plan.add[0].wanted.description == "Cisco PDM: line directory +33140000101"
+    assert plan.add[0].wanted.description == "PDM: line directory +33140000101"
     assert [(c.number, c.device, c.profile) for c in plan.subscribe] == [
         ("+33140000101", "SEP000000000001", False), ("+33140000102", "UDP_dlee", True),
         ("+33140000444", "SEP000000000004", False), ("+33140000900", "SEP000000000001", False),
@@ -176,7 +183,38 @@ def services_now(extra_rows=(), extra_subs=()):
 def test_nothing_to_do_when_cucm_has_it_all():
     plan = plan_line_services(carriers(ROWS_101_900), services_now(), URL, {"+33140000101": "Bureau"})
     assert plan.empty and plan.writes() == 0 and plan.line_subscriptions == 3 and plan.numbers_with_service == 2
-    assert cli.line_services_line(plan) == "2 number(s) get a service, 2 have Cisco PDM's in CUCM now; nothing to do"
+    assert cli.line_services_line(plan) == "2 number(s) get a service, 2 have PDM's in CUCM now; nothing to do"
+
+
+def test_a_service_made_before_0_3_0_is_pdms_own_and_its_description_plans_nothing():
+    """An update planned for it would be held (its service is subscribed), and its number's phones with it."""
+    subs = [own_sub(U5, "SEP000000000001", "+33140000101", "Bureau"),
+            own_sub(U6, "SEP000000000001", "+33140000900"), own_sub(U6, "SEP000000000002", "+33140000900")]
+    services = build_services([old_row(U5, "+33140000101", "Bureau"), old_row(U6, "+33140000900")], subs, now=0)
+    assert services.by_uuid[U5].description == "Cisco PDM: line directory +33140000101"
+    plan = plan_line_services(carriers(ROWS_101_900), services, URL, {"+33140000101": "Bureau"})
+    assert plan.empty and plan.writes() == 0 and plan.numbers_with_service == 2
+    assert not (plan.held or plan.reported or plan.foreign or plan.held_adds)
+    # Renamed, it gets its new name and nothing else; a phone that has the line now is subscribed to it.
+    rows = [*ROWS_101_900, line("SEP000000000002", "2101", "+33140000101", index=2)]
+    plan = plan_line_services(carriers(rows), services, URL, {"+33140000101": "Accueil"})
+    assert [(c.current.uuid, c.fields) for c in plan.update] == [(U5, ("name", "ASCII name"))]
+    assert "serviceDescription" not in update_fields(plan.update[0])
+    assert [(c.device, c.service) for c in plan.subscribe] == [("SEP000000000002", U5)] and plan.add == ()
+    # No device has the line any more: it goes, as PDM's.
+    plan = plan_line_services(carriers([line("SEP000000000001", "2101", "+33140000101")]), services, URL,
+                              {"+33140000101": "Bureau"})
+    assert [r.service.uuid for r in plan.remove] == [U6]
+
+
+def test_a_service_made_before_0_3_0_whose_url_was_edited_is_still_pdms():
+    """Its URL is not PDM's for the number, but opens it: its description alone says whose it is."""
+    edited = old_row(U5, "+33140000101") | {
+        "url": "http://10.0.0.5/pdm/phone/dir?d=33140000101&name=#DEVICENAME#"}
+    lines = [line("SEP000000000001", "2101", "+33140000101")]
+    plan = plan_line_services(carriers(lines), build_services([edited], [], now=0), URL, {})
+    assert [(c.current.uuid, c.fields) for c in plan.update] == [(U5, ("URL",))]
+    assert plan.add == () and plan.foreign == {} and [c.service for c in plan.subscribe] == [U5]
 
 
 def test_changes_made_in_cucm_are_set_back_and_moved_lines_followed():
@@ -188,7 +226,7 @@ def test_changes_made_in_cucm_are_set_back_and_moved_lines_followed():
          sub_row(U6, "SEP000000000002", url="http://old/pdm/phone/dir?d=33140000900") | {"subname": "+33140000900"}],
         now=0,
     )
-    plan = plan_line_services(carriers(rows), services, URL, {"+33140000101": "Bureau 20A"})  # renamed in Cisco PDM
+    plan = plan_line_services(carriers(rows), services, URL, {"+33140000101": "Bureau 20A"})  # renamed in PDM
     fields = {c.wanted.number: c.fields for c in plan.update}
     assert fields == {"+33140000101": ("name", "ASCII name"), "+33140000900": ("enabled",)}  # priority: reported
     assert plan.reported == (f"+33140000101: service {U5} has priority 1, not 50: AXL cannot write a priority, so "
@@ -201,7 +239,7 @@ def test_changes_made_in_cucm_are_set_back_and_moved_lines_followed():
     assert plan.subscribe == () and plan.add == ()
 
 
-def test_services_cisco_pdm_did_not_make_are_never_changed_used_or_removed():
+def test_services_pdm_did_not_make_are_never_changed_used_or_removed():
     by_hand = service_row(U7, "Mon répertoire", "http://10.0.0.5/other/phone/dir?d=33140000101") | {"priority": "50"}
     nobody = service_row(U8, "Autre", "http://10.9.9.9/x/phone/dir?d=33140000777", servicetype="0")
     services = services_now(
@@ -209,13 +247,13 @@ def test_services_cisco_pdm_did_not_make_are_never_changed_used_or_removed():
         extra_subs=[sub_row(U7, "SEP000000000008", url=by_hand["url"]), sub_row(U7, "SEP000000000009", url=by_hand["url"]),
                     sub_row(U8, "SEP000000000001", url=nobody["url"])])
     plan = plan_line_services(carriers(ROWS_101_900), services, URL, {"+33140000101": "Bureau"})
-    # The hand-made one has more subscriptions than Cisco PDM's: Cisco PDM's is kept all the same.
+    # The hand-made one has more subscriptions than PDM's: PDM's is kept all the same.
     assert plan.empty and plan.writes() == 0
     assert {n: [s.uuid for s in v] for n, v in plan.foreign.items()} == {"+33140000101": [U7], "+33140000777": [U8]}
-    assert cli.line_services_line(plan).endswith("; 2 service(s) not Cisco PDM's open line numbers")
+    assert cli.line_services_line(plan).endswith("; 2 service(s) not PDM's open line numbers")
 
 
-def test_an_enterprise_subscription_service_is_not_cisco_pdms_and_a_new_one_is_planned():
+def test_an_enterprise_subscription_service_is_not_pdms_and_a_new_one_is_planned():
     enterprise = own_row(U5, "+33140000101", "Bureau", enterprise="t") | {"description": "Made by hand"}
     services = build_services([enterprise], [], now=0)
     plan = plan_line_services(carriers([line("SEP000000000001", "2101", "+33140000101")]), services, URL,
@@ -223,22 +261,22 @@ def test_an_enterprise_subscription_service_is_not_cisco_pdms_and_a_new_one_is_p
     assert [c.current for c in plan.add] == [None] and plan.update == ()
     assert [(c.device, c.service) for c in plan.subscribe] == [("SEP000000000001", None)]  # to the new one
     assert [s.uuid for s in plan.foreign["+33140000101"]] == [U5]
-    # With Cisco PDM's description, the new one would be a second service with it: no add.
+    # With PDM's description, the new one would be a second service with it: no add.
     described = build_services([enterprise | {"description": service_description("+33140000101")}], [], now=0)
     plan = plan_line_services(carriers([line("SEP000000000001", "2101", "+33140000101")]), described, URL,
                               {"+33140000101": "Bureau"})
     assert plan.add == () and plan.subscribe == () and [s.uuid for s in plan.foreign["+33140000101"]] == [U5]
-    assert plan.held == (f"+33140000101: no service added while {U5} has Cisco PDM's description for it: it is an "
+    assert plan.held == (f"+33140000101: no service added while {U5} has PDM's description for it: it is an "
                          "Enterprise Subscription service; correct or delete it in CUCM first",)
 
 
 def test_a_number_only_jabber_has_loses_its_service_and_a_second_own_service_goes():
-    second = own_row(U7, "+33140000101", "Bureau") | {"description": None}  # Cisco PDM's by its exact URL
+    second = own_row(U7, "+33140000101", "Bureau") | {"description": None}  # PDM's by its exact URL
     services = services_now(extra_rows=[second], extra_subs=[own_sub(U7, "SEP000000000001", "+33140000101", "Bureau")])
     rows = [line("SEP000000000001", "2101", "+33140000101"), line("CSFx", "2900", "+33140000900", product=JABBER)]
     plan = plan_line_services(carriers(rows), services, URL, {"+33140000101": "Bureau"})
     assert [(r.service.uuid, r.subscriptions) for r in plan.remove] == [(U7, 1), (U6, 2)]
-    assert plan.remove[0].reason == "another of Cisco PDM's services for the same number"
+    assert plan.remove[0].reason == "another of PDM's services for the same number"
     assert plan.remove[1].reason == "only devices left out (no IP Phone Services, or not desk phones) have the number"
     assert plan.removed_subscriptions == 3 and not plan.held
 
@@ -430,7 +468,7 @@ def test_the_plan_command_prints_what_it_would_write_and_writes_nothing(tmp_path
     assert f"               left out, {NO_SERVICES}: CSFgbernard\n" in out
     assert "Services       add 3, update 1, remove 1 (with 0 subscription(s)); each: Directories, XML Service" in out
     assert "Subscriptions  subscribe 5 on 4 device(s), unsubscribe 1, rewrite 0; 1 now" in out
-    assert (f"NOTE: +33140000101 is also opened by 'Mon répertoire' ({U7}): not Cisco PDM's, left as they are"
+    assert (f"NOTE: +33140000101 is also opened by 'Mon répertoire' ({U7}): not PDM's, left as they are"
             in out)
     assert ("\n+33140000101  (directory 'Bureau', 0 contact(s))\n    service to add: 'Bureau', "
             "http://svc.example.net/pdm/phone/dir?d=33140000101") in out
@@ -439,7 +477,7 @@ def test_the_plan_command_prints_what_it_would_write_and_writes_nothing(tmp_path
     assert (f"               NOTE: +33140000900: service {U6} has priority 1, not 50: AXL cannot write a priority, so "
             "it is left as it is\n") in out
     assert "HELD" not in out
-    assert (f"\n+33140000555  (no directory in Cisco PDM: shows empty)\n    service '+33140000555' ({U8}) to remove, "
+    assert (f"\n+33140000555  (no directory in PDM: shows empty)\n    service '+33140000555' ({U8}) to remove, "
             "with 0 subscription(s): no line has the number\n") in out
     assert "    unsubscribe: SEP000000000009\n" in out and "subscribe: UDP_dlee (profile)" in out
     assert f"    left out ({NO_SERVICES}): CSFgbernard\n" in out
@@ -455,7 +493,7 @@ def test_the_numbers_with_changes_are_listed_first(tmp_path, capsys):
     blocks = [b.split("  (")[0] for b in out.split("\n\n")[1:] if b.startswith("+")]
     assert blocks[0] == "+33140000025" and len(blocks) == 20  # the only change, before 19 with nothing to do
     # Then what apply would write now, and the job.
-    assert '\n(10 more number(s) with nothing to do: --all)\n\nWhat "cisco-pdm directory-sync apply" would ' in out
+    assert '\n(10 more number(s) with nothing to do: --all)\n\nWhat "voice-pdm directory-sync apply" would ' in out
 
 
 def test_of_two_own_services_the_one_most_phones_list_is_kept_and_the_other_goes():
@@ -476,6 +514,24 @@ def test_of_two_own_services_the_one_most_phones_list_is_kept_and_the_other_goes
     assert [(r.service.uuid, r.subscriptions, r.lost) for r in plan.remove] == [(U6, 30, 0)]
     assert all(c.harmless and c.service == U6 for c in plan.remove[0].devices) and len(plan.remove[0].devices) == 30
     assert not plan.held and plan.writes() == 1 + 30
+
+
+@pytest.mark.parametrize("old", [U5, U6])
+def test_of_an_old_and_a_new_own_service_the_one_kept_does_not_depend_on_their_descriptions(old):
+    number = "+33140000900"
+    lines = [line("SEP000000000001", "2900", number), line("SEP000000000002", "2900", number)]
+    pair = [old_row(u, number) if u == old else own_row(u, number) for u in (U5, U6)]
+    for listing, kept, gone in (((), U5, U6), ((U5, U6), U5, U6), ((U6,), U6, U5)):  # by uuid; as many phones; the most
+        subs = [own_sub(u, d, number) for u in listing for d in ("SEP000000000001", "SEP000000000002")]
+        for rows in (pair, pair[::-1]):
+            plan = plan_line_services(carriers(lines), build_services(rows, subs, now=0), URL, {})
+            assert [r.service.uuid for r in plan.remove] == [gone], listing
+            assert {c.service for c in plan.subscribe} == (set() if listing else {kept})
+            assert not (plan.add or plan.update or plan.held)
+    # The old text says as much as the new one: it goes before a service known by its URL alone.
+    by_url = own_row(U5, number) | {"description": "by hand"}
+    plan = plan_line_services(carriers(lines), build_services([by_url, old_row(U6, number)], [], now=0), URL, {})
+    assert [r.service.uuid for r in plan.remove] == [U5]
 
 
 def test_service_url_buttons_count_when_their_service_is_removed():
@@ -513,7 +569,7 @@ def test_a_second_own_service_buttons_use_too_keeps_its_buttons_and_loses_its_li
     plan = plan_line_services(carriers(rows), services, URL, {})
     # Kept: U5 (a button uses it, and two phones list it); U6 keeps SEP…01's button.
     assert plan.remove == () and plan.subscribe == () and plan.unsubscribe == ()
-    assert plan.held == (f"'+33140000900' ({U6}), a second service of Cisco PDM's for +33140000900, not removed: 1 "
+    assert plan.held == (f"'+33140000900' ({U6}), a second service of PDM's for +33140000900, not removed: 1 "
                          f"Service URL button(s) use it (bind them to {U5} in CUCM first)",)
     # The same, as data for the job, which never copies the note (it quotes the service's name).
     assert plan.kept_extras == (lineservices.KeptExtra("+33140000900", U6, U5, 1),)
@@ -546,7 +602,7 @@ def test_list_rows_of_a_second_service_whose_phones_keep_the_directory_are_never
     plan = plan_line_services(carriers([line(d, "2900", "+33140000900") for d in devices]), services, URL, {})
     assert len(plan.unsubscribe) == 20 and all(c.harmless and c.service == U6 for c in plan.unsubscribe)
     assert plan.writes() == 20
-    assert plan.held == (f"'+33140000900' ({U6}), a second service of Cisco PDM's for +33140000900, not removed: 1 "
+    assert plan.held == (f"'+33140000900' ({U6}), a second service of PDM's for +33140000900, not removed: 1 "
                          f"Service URL button(s) use it (bind them to {U5} in CUCM first)",)
 
 
@@ -576,7 +632,7 @@ def test_update_fields_map_the_planners_words_to_axl_fields():
     fields = update_fields(every)
     assert fields == {
         "newServiceName": "Bureau Élec", "asciiServiceName": "Bureau Elec", "serviceUrl": wanted.url,
-        "secureServiceUrl": wanted.url, "serviceDescription": "Cisco PDM: line directory +33140000101",
+        "secureServiceUrl": wanted.url, "serviceDescription": "PDM: line directory +33140000101",
         "enabled": "true", "serviceType": "Directories", "serviceCategory": "XML Service"}
     assert set(fields) <= set(UPDATE_FIELDS)
     # The name takes the ASCII name with it; the URL takes the secure URL only when one is set and differs.
@@ -698,37 +754,42 @@ def test_every_change_carries_its_devices_pkid():
 
 
 def test_a_description_names_a_number_only_exactly():
-    assert described_number("Cisco PDM: line directory +33140000101") == "+33140000101"
-    for other in (None, "", "Cisco PDM: line directory ", "Cisco PDM: line directory +331 (old)",
-                  "Cisco PDM: line directory 33140000101", "Cisco PDM: additional directory " + K1,
-                  " Cisco PDM: line directory +33140000101"):
+    assert service_descriptions("+33140000101") == ("PDM: line directory +33140000101",
+                                                    "Cisco PDM: line directory +33140000101")
+    for text in service_descriptions("+33140000101"):
+        assert described_number(text) == "+33140000101"
+    for other in (None, "", "PDM: line directory ", "PDM: line directory +331 (old)",
+                  "PDM: line directory 33140000101", "PDM: additional directory " + K1,
+                  " PDM: line directory +33140000101", "My PDM: line directory +33140000101", OLD_DESCRIPTION,
+                  OLD_DESCRIPTION + "+331 (old)", OLD_DESCRIPTION + "33140000101"):
         assert described_number(other) is None, other
 
 
-def test_a_service_with_cisco_pdms_description_and_an_edited_url_holds_its_numbers_add():
+@pytest.mark.parametrize("text", service_descriptions(""), ids=["today's", "old"])
+def test_a_service_with_pdms_description_and_an_edited_url_holds_its_numbers_add(text):
     """It is not used as the number's own (its URL does not open the number), and an add would make
-    a second service with Cisco PDM's description."""
+    a second service with PDM's description."""
     edited = service_row(U7, "Bureau", "http://10.0.0.5/other/app?d=1") | {
-        "priority": "50", "description": service_description("+33140000101")}
+        "priority": "50", "description": text + "+33140000101"}
     rows = [line("SEP000000000001", "2101", "+33140000101"), line("SEP000000000001", "2900", "+33140000900", index=2)]
     plan = plan_line_services(carriers(rows), build_services([edited], [], now=0), URL, {})
     assert [c.wanted.number for c in plan.add] == ["+33140000900"]
     assert [(c.number, c.device) for c in plan.subscribe] == [("+33140000900", "SEP000000000001")]
-    assert plan.held == (f"+33140000101: no service added while {U7} has Cisco PDM's description for it: its URL "
+    assert plan.held == (f"+33140000101: no service added while {U7} has PDM's description for it: its URL "
                          "does not open the number (edited by hand?); correct or delete it in CUCM first",)
     assert plan.writes() == 1 + 1 and plan.reported == ()
     assert {number: [s.uuid for s in found] for number, found in plan.held_adds.items()} == {"+33140000101": [U7]}
     # When the number has its own service, or no line, it is only reported.
     lonely = service_row(U8, "Autre", "http://10.0.0.5/other/app?d=2") | {
-        "description": service_description("+33140000777")}
+        "description": text + "+33140000777"}
     plan = plan_line_services(carriers(ROWS_101_900), services_now(extra_rows=[edited, lonely]), URL,
                               {"+33140000101": "Bureau"})
     assert plan.empty and plan.held == () and plan.held_adds == {}
     assert plan.reported == (
-        f"+33140000101: {U7} has Cisco PDM's description for it, but its URL does not open the number (edited by "
-        "hand?): not Cisco PDM's, left as it is",
-        f"+33140000777: {U8} has Cisco PDM's description for it, but its URL does not open the number (edited by "
-        "hand?): not Cisco PDM's, left as it is")
+        f"+33140000101: {U7} has PDM's description for it, but its URL does not open the number (edited by "
+        "hand?): not PDM's, left as it is",
+        f"+33140000777: {U8} has PDM's description for it, but its URL does not open the number (edited by "
+        "hand?): not PDM's, left as it is")
 
 
 def test_the_plan_command_shows_a_held_add_under_its_number_not_nothing_to_do(tmp_path, capsys):
@@ -736,7 +797,7 @@ def test_the_plan_command_shows_a_held_add_under_its_number_not_nothing_to_do(tm
         "priority": "50", "description": service_description("+33140000101")}
     run_plan(tmp_path, PlanAxl([line("SEP000000000001", "2101", "+33140000101")], [edited], []))
     out = capsys.readouterr().out
-    assert (f"\n+33140000101  (directory 'Bureau', 0 contact(s))\n    HELD: no service added while {U7} has Cisco "
+    assert (f"\n+33140000101  (directory 'Bureau', 0 contact(s))\n    HELD: no service added while {U7} has "
             "PDM's description for it\n") in out
     assert "nothing to do" not in out and "Writes         0 (at most 50 per pass)\n" in out
 

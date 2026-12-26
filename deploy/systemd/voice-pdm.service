@@ -1,0 +1,43 @@
+[Unit]
+Description=PDM (XML directories for Cisco IP phones)
+# voice-apps: the login, and CUCM's settings. PDM starts, and the phones work, without it.
+After=network-online.target voice-apps.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=voice-pdm
+Group=voice-pdm
+ExecStart=/opt/voice-pdm/venv/bin/voice-pdm --config /etc/voice-pdm/config.toml serve
+Restart=on-failure
+RestartSec=5
+# A restart asked for by the config page (settings saved there), or needed by another CUCM publisher in
+# voice-apps, exits with 75: started again.
+RestartForceExitStatus=75
+UMask=0027
+
+# /run/voice-pdm: the Unix socket Apache connects to (web.listen_socket).
+# Only the voice-pdm group (which www-data joins) can reach it.
+RuntimeDirectory=voice-pdm
+RuntimeDirectoryMode=0750
+# /var/lib/voice-pdm: the database (database.path).
+StateDirectory=voice-pdm
+StateDirectoryMode=0700
+# Passwords (voice-apps', the Stalwart servers') are kept in the database (0600): no secret file.
+
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

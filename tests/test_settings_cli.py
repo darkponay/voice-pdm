@@ -1,5 +1,5 @@
-"""The command line about the settings: cisco-pdm settings (every setting and where it comes from, never a
-password), cisco-pdm check (the common login, then CUCM), and the error texts that send to the page to use."""
+"""The command line about the settings: voice-pdm settings (every setting and where it comes from, never a
+password), voice-pdm check (the common login, then CUCM), and the error texts that send to the page to use."""
 
 from __future__ import annotations
 
@@ -12,18 +12,18 @@ from collections.abc import Iterator
 from pathlib import Path
 
 import httpx
-from ciscoapps_client.testing import PUBLISHER
+from voiceapps_client.testing import PUBLISHER
 
-from ciscopdm import cli
-from ciscopdm import config as config_mod
-from ciscopdm.config import BOOTSTRAP, PAGE_SETTINGS
-from ciscopdm.store import Store
+from voicepdm import cli
+from voicepdm import config as config_mod
+from voicepdm.config import BOOTSTRAP, PAGE_SETTINGS
+from voicepdm.store import Store
 from tests.conftest import SHARED
 from tests.test_cli import EXAMPLE, EXAMPLE_SETTINGS, FakeContext, make, run
 
 URL = "https://svc.example.test/pdm"
 STALWART_SECRET = "app_" + "k" * 36
-SOCKET = "/run/cisco-apps.d/cisco-pdm/apps.sock"
+SOCKET = "/run/voice-apps.d/voice-pdm/apps.sock"
 
 
 def config_file(tmp_path: Path, extra: str = "") -> Path:
@@ -31,7 +31,7 @@ def config_file(tmp_path: Path, extra: str = "") -> Path:
     path = tmp_path / "config.toml"
     text = f"""
 [database]
-path = "{(tmp_path / 'cisco-pdm.db').as_posix()}"
+path = "{(tmp_path / 'voice-pdm.db').as_posix()}"
 [web]
 listen_socket = ""
 admin_base_url = "{URL}"
@@ -45,7 +45,7 @@ admin_base_url = "{URL}"
 @contextlib.contextmanager
 def db(tmp_path: Path) -> Iterator[Store]:
     """The database, between two commands."""
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         yield store
     finally:
@@ -58,11 +58,11 @@ def main(capsys, *argv: str) -> tuple[int, str, str]:
     return status, out, err
 
 
-# ----- cisco-pdm settings ------------------------------------------------------------------
+# ----- voice-pdm settings ------------------------------------------------------------------
 
 
 def setting_lines(out: str) -> dict[str, str]:
-    """cisco-pdm settings: {key: its line}."""
+    """voice-pdm settings: {key: its line}."""
     found = {}
     for line in out.splitlines():
         match = re.match(r"  ([a-z_]+\.[a-z_]+) ", line)
@@ -97,9 +97,9 @@ def test_settings_lists_every_setting_with_its_value_and_origin(tmp_path, capsys
     note = out.index("WARNING: config.toml still sets phones.language: ignored, it is set on the config page only "
                      "(System > Phone Settings). Remove it from config.toml (set it there first if it is not set yet).")
     assert out.index("Configuration file") < note < out.index("  database.path") < menus[0]
-    assert "Origins: database = set on the config page; default = Cisco PDM's own" in out
+    assert "Origins: database = set on the config page; default = PDM's own" in out
     assert "file" not in out.replace("Configuration file", "").replace("from config.toml", "")
-    assert out.rstrip().endswith("The administrators, CUCM's settings and the time zone: cisco-apps (Navigation > Cisco Apps "
+    assert out.rstrip().endswith("The administrators, CUCM's settings and the time zone: voice-apps (Navigation > Voice Apps "
                                  "Administration).")
 
 
@@ -173,9 +173,9 @@ def test_settings_values_never_reach_the_terminal_as_control_characters(tmp_path
 
 
 def test_the_settings_are_grouped_as_the_config_pages_group_them():
-    """cisco-pdm settings and the error texts name the page that sets each setting, as the
+    """voice-pdm settings and the error texts name the page that sets each setting, as the
     config page has them (web/settings.py)."""
-    from ciscopdm.web.settings import PAGES
+    from voicepdm.web.settings import PAGES
 
     for page in PAGES.values():  # the command line is English: the pages' English names
         for key in page.keys:
@@ -183,7 +183,7 @@ def test_the_settings_are_grouped_as_the_config_pages_group_them():
     assert {cli.setting_menu(k) for k in PAGE_SETTINGS} == set(cli.SETTING_MENUS)
 
 
-# ----- cisco-pdm check ---------------------------------------------------------------------
+# ----- voice-pdm check ---------------------------------------------------------------------
 
 
 def lines_of(capsys):
@@ -196,11 +196,11 @@ def test_check_stops_at_cucm_while_it_is_not_set_up(tmp_path, capsys):
     assert run(cli.cmd_check, cfg, ctx, login=False) == 1
     lines = lines_of(capsys)
     assert lines[0] == f"Configuration  {EXAMPLE}"
-    assert f"Login          cisco-apps answers on {SOCKET}: CUCM publisher not set up yet, time zone the server's" in lines
+    assert f"Login          voice-apps answers on {SOCKET}: CUCM publisher not set up yet, time zone the server's" in lines
     assert f"CUCM           not checked: {cli.NO_CUCM}" in lines
     assert lines[-1] == f"Database       {tmp_path / 'db'}:0 directories"
 
-    cfg, ctx = make(tmp_path)  # set up, but the account is not for Cisco PDM: its product file lacks cucm_password
+    cfg, ctx = make(tmp_path)  # set up, but the account is not for PDM: its product file lacks cucm_password
     ctx.fake.set_cucm(password="")
     assert run(cli.cmd_check, cfg, ctx, login=False) == 1
     assert f"CUCM           not checked: {cli.NO_ACCOUNT}" in lines_of(capsys)
@@ -212,14 +212,14 @@ def test_check_login_asks_nothing_of_cucm(tmp_path, capsys):
     ctx._axl = ctx._ris = None  # used: AttributeError
     assert run(cli.cmd_check, cfg, ctx, login=True) == 0
     lines = lines_of(capsys)
-    assert lines[-1].startswith(f"Login          cisco-apps answers on {SOCKET}: CUCM publisher {PUBLISHER}")
+    assert lines[-1].startswith(f"Login          voice-apps answers on {SOCKET}: CUCM publisher {PUBLISHER}")
     cfg, ctx = make(tmp_path)
     ctx.fake.set_cucm(publisher="", api_user="", password="")  # its own setup is not done: it answers all the same
     assert run(cli.cmd_check, cfg, ctx, login=True) == 0
     cfg, ctx = make(tmp_path)
     ctx.fake.down = True
     assert run(cli.cmd_check, cfg, ctx, login=True) == 1
-    assert (f"Login          cisco-apps does not answer on {SOCKET}: nobody can log in (systemctl status cisco-apps)"
+    assert (f"Login          voice-apps does not answer on {SOCKET}: nobody can log in (systemctl status voice-apps)"
             in lines_of(capsys))
 
 
@@ -254,16 +254,16 @@ def test_check_says_where_the_settings_come_from(tmp_path, capsys, monkeypatch):
     lines = lines_of(capsys)
     defaults = len(PAGE_SETTINGS) - len(EXAMPLE_SETTINGS) - 2
     assert lines[1] == (f"Settings       {len(EXAMPLE_SETTINGS) + 2} set on the config page, {defaults} default "
-                        "(see \"cisco-pdm settings\")")
+                        "(see \"voice-pdm settings\")")
 
 
-def test_check_without_cisco_apps_tests_cucm_with_the_settings_it_kept(tmp_path, capsys, monkeypatch):
+def test_check_without_voice_apps_tests_cucm_with_the_settings_it_kept(tmp_path, capsys, monkeypatch):
     cfg, ctx = checked(tmp_path, monkeypatch)
     ctx.fake.down, ctx._shared = True, None
     ctx.store.keep_shared_settings(SHARED.dump())
     assert run(cli.cmd_check, cfg, ctx, login=False) == 1  # nobody can log in
     lines = lines_of(capsys)
-    assert any(line.startswith("Login          cisco-apps does not answer on") for line in lines)
+    assert any(line.startswith("Login          voice-apps does not answer on") for line in lines)
     assert any(line.startswith("AXL            ") and "OK" in line for line in lines)
 
 
@@ -273,7 +273,7 @@ def test_check_without_cisco_apps_tests_cucm_with_the_settings_it_kept(tmp_path,
 def test_a_command_before_cucm_is_set_up_says_where_to_set_it(tmp_path, capsys):
     status, _, err = main(capsys, "-c", str(config_file(tmp_path)), "report")
     assert status == 2 and "Traceback" not in err
-    assert err.strip().endswith("CUCM is not set up yet: set it on Cisco Apps Administration (System > CUCM Settings); the "
+    assert err.strip().endswith("CUCM is not set up yet: set it on Voice Apps Administration (System > CUCM Settings); the "
                                 "service then gives it to these commands")
 
 
@@ -287,7 +287,7 @@ def test_error_texts_name_the_config_page(tmp_path, capsys, monkeypatch):
     assert cli.subscription_check_line(off).startswith("WARNING: subscription check off (phones.check_subscriptions, "
                                                        "System > Phone Settings)")
 
-    # additional url without Cisco PDM's address for phones
+    # additional url without PDM's address for phones
     path = config_file(tmp_path)
     path.write_text(path.read_text(encoding="utf-8").replace(URL, ""), encoding="utf-8")  # its default is that host
     with db(tmp_path) as store:
@@ -307,9 +307,9 @@ def test_error_texts_name_the_config_page(tmp_path, capsys, monkeypatch):
 
 def test_the_help_names_the_commands_that_exist():
     text = cli.__doc__
-    assert "cisco-pdm check [--login]" in text and "cisco-pdm settings" in text
+    assert "voice-pdm check [--login]" in text and "voice-pdm settings" in text
     parser = cli._parser()
     assert parser.parse_args(["settings"]).func is cli.cmd_settings
     assert parser.parse_args(["check"]).login is False and parser.parse_args(["check", "--login"]).login is True
     for gone in ("setup-code", "admins"):
-        assert f"cisco-pdm {gone}" not in text
+        assert f"voice-pdm {gone}" not in text

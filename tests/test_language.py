@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import re
 
-from ciscoapps_client.reading import read
+from voiceapps_client.reading import read
 
 from tests.test_web import BASE, ORIGIN, login, web  # noqa: F401 (web: a fixture)
 
@@ -15,7 +15,7 @@ def page_language(response) -> str:
     return re.search(r'<html lang="([a-z]+)">', response.text).group(1)
 
 
-def test_cisco_pdm_ships_its_pages_in_english(web):  # noqa: F811
+def test_pdm_ships_its_pages_in_english(web):  # noqa: F811
     client, *_ = web
     login(client)
     page = client.get("/ui/about", headers={"Accept-Language": "fr-FR,fr;q=0.9"})
@@ -41,5 +41,5 @@ def test_there_is_no_language_to_choose(web):  # noqa: F811
     user_row = header.text[header.text.index("gbernard"):]
     assert user_row.index("About") < user_row.index("Logout") and "English" not in header.text  # as CUCM's
     assert client.post("/ui/language", data={"lang": "de"}, headers=ORIGIN).status_code == 404
-    client.cookies.set("__Host-cisco-pdm-lang", "de")  # an earlier version's picker: ignored
+    client.cookies.set("__Host-voice-pdm-lang", "de")  # an earlier version's picker: ignored
     assert page_language(client.get("/ui/n/")) == "en"

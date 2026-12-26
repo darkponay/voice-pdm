@@ -3,14 +3,14 @@ on the phones) and each directory's sort (by name, or by number)."""
 
 import sqlite3
 
-from ciscoapps_client import texts
-from ciscoapps_client.reading import read
+from voiceapps_client import texts
+from voiceapps_client.reading import read
 
-from ciscopdm import cli
-from ciscopdm.contacts import Contact
-from ciscopdm.phone.index import entry_order, merge_sources
-from ciscopdm.store import MIGRATIONS, Store, _statements
-from ciscopdm.web import views
+from voicepdm import cli
+from voicepdm.contacts import Contact
+from voicepdm.phone.index import entry_order, merge_sources
+from voicepdm.store import MIGRATIONS, Store, _statements
+from voicepdm.web import views
 from tests.test_cli import make, run
 from tests.test_web import ORIGIN, after, csrf_of, login, new_form, page, web  # noqa: F401 - pytest fixture
 
@@ -206,7 +206,7 @@ def test_moving_a_source_deleted_meanwhile_says_so(web):  # noqa: F811
 def test_a_conflict_shows_the_other_admins_text(web):  # noqa: F811
     client, state, _, admin = web
     store = state.store
-    from ciscopdm.sources import manual
+    from voicepdm.sources import manual
 
     sid = store.add_source(NUMBER, "manual", "Urgences", settings=manual.settings_for("SAMU;15"),
                            contacts=[Contact("SAMU", "15", False)])

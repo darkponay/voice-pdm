@@ -1,4 +1,4 @@
-"""What cisco-apps shares with Cisco PDM (shared.py, server.State.take_settings): CUCM's settings and the time zone,
+"""What voice-apps shares with PDM (shared.py, server.State.take_settings): CUCM's settings and the time zone,
 kept in the database; a new password or certificate goes to the running clients, another CUCM restarts the service."""
 
 from __future__ import annotations
@@ -11,15 +11,15 @@ import ssl
 
 import httpx
 import pytest
-from ciscoapps_client import Settings, Unavailable
-from ciscoapps_client.testing import FakeCiscoApps
+from voiceapps_client import Settings, Unavailable
+from voiceapps_client.testing import FakeVoiceApps
 
-from ciscopdm import config, shared
-from ciscopdm.cucm import linejob, soap
-from ciscopdm.cucm.axl import AxlClient
-from ciscopdm.cucm.risport import RisClient
-from ciscopdm.server import State
-from ciscopdm.store import Store
+from voicepdm import config, shared
+from voicepdm.cucm import linejob, soap
+from voicepdm.cucm.axl import AxlClient
+from voicepdm.cucm.risport import RisClient
+from voicepdm.server import State
+from voicepdm.store import Store
 from tests.conftest import SHARED
 from tests.test_axl import SQL_RESPONSE
 from tests.test_cli import EXAMPLE, EXAMPLE_SETTINGS
@@ -64,7 +64,7 @@ def service(tmp_path):
             axl = AxlClient(kept.publisher, kept.api_user, kept.password, transport=transport, retry_delay=0, guard=guard)
             ris = RisClient(cfg.cucm.risport_nodes or (kept.publisher,), kept.api_user, kept.password,
                             transport=transport, guard=guard)
-        fake = FakeCiscoApps("cisco-pdm", password=True)
+        fake = FakeVoiceApps("voice-pdm", password=True)
         s = State(cfg, store=store, apps=fake.client(), axl=axl, ris=ris, **state)
         s.server, s.restarts = server, []
         s.on_restart = lambda: s.restarts.append(True)
@@ -90,7 +90,7 @@ def test_the_settings_kept_are_the_last_ones_given(tmp_path):
     assert SHARED.password not in repr(SHARED)  # nor in a log
 
 
-def test_the_clients_are_cisco_apps_account_on_the_publisher_or_the_nodes_set():
+def test_the_clients_are_voice_apps_account_on_the_publisher_or_the_nodes_set():
     async def go(cfg, settings):
         axl, ris = shared.cucm_clients(cfg, settings)
         if axl is not None:
@@ -183,7 +183,7 @@ def test_another_publisher_restarts_and_forgets_the_nodes_of_the_other_cluster(s
 
 def test_nodes_saved_and_not_applied_yet_are_forgotten_too(service):
     s = service(SHARED)
-    s.store.set_settings({"cucm.risport_nodes": NODES}, by="axladmin")  # “Restart Cisco PDM to Apply” not clicked
+    s.store.set_settings({"cucm.risport_nodes": NODES}, by="axladmin")  # “Restart PDM to Apply” not clicked
     asyncio.run(s.take_settings(new(publisher="other-pub.example.org")))
     assert s.restarts == [True] and s.store.settings().get("cucm.risport_nodes") is None
 
@@ -208,7 +208,7 @@ def test_after_an_upgrade_from_0_1_the_job_goes_on_with_the_same_cluster_only(se
     s.store.start_line_job("axladmin", s.line_installation())
     with s.store._write(bump=False) as db:  # as migration 20 leaves it
         db.execute("INSERT INTO shared (id, old_publisher) VALUES (1, ?)", (SHARED.publisher,))
-    asyncio.run(s.take_settings(Settings(version=1)))  # cisco-apps is not set up yet
+    asyncio.run(s.take_settings(Settings(version=1)))  # voice-apps is not set up yet
     assert s.store.line_job().started and s.restarts == [] and s.store.old_publisher() == SHARED.publisher
     asyncio.run(s.take_settings(new(publisher=publisher)))
     assert s.store.line_job().started is started and s.restarts == [True] and s.store.old_publisher() == ""
@@ -236,10 +236,10 @@ def test_an_error_while_they_are_applied_is_tried_again_in_full(service, monkeyp
     assert s.shared == SHARED  # nor kept: the service would not start with it
 
 
-def test_cisco_apps_not_set_up_any_more_changes_nothing(service, monkeypatch):
+def test_voice_apps_not_set_up_any_more_changes_nothing(service, monkeypatch):
     """Installed again, its wizard not done yet: the phones go on with the settings kept."""
-    monkeypatch.setattr("ciscoapps_client.WATCH_SECONDS", 0.01)
-    s, fake = service(SHARED, nodes=NODES), FakeCiscoApps("cisco-pdm", password=True)
+    monkeypatch.setattr("voiceapps_client.WATCH_SECONDS", 0.01)
+    s, fake = service(SHARED, nodes=NODES), FakeVoiceApps("voice-pdm", password=True)
     fake.cucm = {"publisher": "", "axl_version": "15.0", "ca_pem": "", "renewed_pem": ""}
     s.apps = fake.client()
 
@@ -265,22 +265,22 @@ def test_a_right_taken_away_restarts_without_cucm(service):
     assert s.restarts == [True] and not shared.usable(shared.kept_settings(s.store))
 
 
-def test_health_does_not_depend_on_cisco_apps(service):
+def test_health_does_not_depend_on_voice_apps(service):
     """The phones do not: a monitor of /health must not say they fail when only nobody can log in."""
     s = service(SHARED)
-    assert s.health()["login (cisco-apps)"] == "not asked yet" and s.health()["cucm"] == "set up"
+    assert s.health()["login (voice-apps)"] == "not asked yet" and s.health()["cucm"] == "set up"
     ready = s.health()["ready"]
 
     async def ask():
         with pytest.raises(Unavailable):
             await s.apps.settings()
 
-    s.apps = FakeCiscoApps("cisco-pdm").client()
+    s.apps = FakeVoiceApps("voice-pdm").client()
     asyncio.run(s.apps.settings())
-    assert s.health()["login (cisco-apps)"] == "answers" and s.health()["ready"] == ready
-    down = FakeCiscoApps("cisco-pdm")
+    assert s.health()["login (voice-apps)"] == "answers" and s.health()["ready"] == ready
+    down = FakeVoiceApps("voice-pdm")
     down.down = True
     s.apps = down.client()
     asyncio.run(ask())
-    assert s.health()["login (cisco-apps)"] == "does not answer" and s.health()["ready"] == ready
-    assert service(Settings()).health()["cucm"] == "not set up yet in cisco-apps"
+    assert s.health()["login (voice-apps)"] == "does not answer" and s.health()["ready"] == ready
+    assert service(Settings()).health()["cucm"] == "not set up yet in voice-apps"

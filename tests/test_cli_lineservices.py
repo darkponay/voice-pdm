@@ -12,18 +12,18 @@ import sqlite3
 from contextlib import closing
 
 import pytest
-from ciscoapps_client import Settings
+from voiceapps_client import Settings
 from starlette.testclient import TestClient
 
-from ciscopdm import cli, store
-from ciscopdm.cucm import lineapply, linejob
-from ciscopdm.cucm.axl import AxlClient
-from ciscopdm.cucm.lineapply import DONE, PHONE_WRITE, lock_path, read_run_file, runs_folder
-from ciscopdm.cucm.lineservices import wanted_service
-from ciscopdm.cucm.services import load_services
-from ciscopdm.filelock import FileLock, is_taken
-from ciscopdm.server import create_app
-from ciscopdm.store import LINE_BY_PDM, LineHold, LinePass, Store
+from voicepdm import cli, store
+from voicepdm.cucm import lineapply, linejob
+from voicepdm.cucm.axl import AxlClient
+from voicepdm.cucm.lineapply import DONE, PHONE_WRITE, lock_path, read_run_file, runs_folder
+from voicepdm.cucm.lineservices import wanted_service
+from voicepdm.cucm.services import load_services
+from voicepdm.filelock import FileLock, is_taken
+from voicepdm.server import create_app
+from voicepdm.store import LINE_BY_PDM, LineHold, LinePass, Store
 from tests.conftest import SHARED
 from tests.test_cli import FakeContext, make, run
 from tests.test_lineapply import (
@@ -80,7 +80,7 @@ class Scene:
         self.fake, self.ris = fake, ris or FakeRis(FakeClock())
         fake.on_restart = self.ris.restart
         self.health = DEFAULT
-        self.shared = SHARED  # CUCM's settings, as cisco-apps gave them
+        self.shared = SHARED  # CUCM's settings, as voice-apps gave them
         with closing(Store(self.cfg.database.path)) as db:
             for number, label in ({X: "Bureau"} if labels is None else labels).items():
                 db.set_label(number, label)
@@ -172,7 +172,7 @@ def test_apply_without_confirm_lists_every_restart_and_its_digest_and_sends_noth
             f"  {D2}  Cisco 8845 SIP     about 10 s down   subscribe {Z}\n") in out
     digest = digest_of(out)
     assert (f"4 writes, 2 phones restart, about 1 min (at least 15 s between phones). Digest {digest}\n"
-            f"To write them: cisco-pdm directory-sync apply --confirm {digest}\n") in out
+            f"To write them: voice-pdm directory-sync apply --confirm {digest}\n") in out
     assert scene.sent() == [] and scene.writes() == []  # read only
     assert not runs_folder(scene.cfg.database.path).exists()
 
@@ -187,7 +187,7 @@ def test_plan_and_apply_say_how_many_phones_a_rename_restarts_over_every_run(tmp
     scene = Scene(tmp_path, fake)
     assert scene.plan() == 0
     out = capsys.readouterr().out
-    head = out[:out.index('\nWhat "cisco-pdm directory-sync apply" would write now')]
+    head = out[:out.index('\nWhat "voice-pdm directory-sync apply" would write now')]
     assert f"\n               renaming {X} to 'Bureau' restarts 3 phones\n" in head
     assert scene.apply(device=[D3]) == 0  # this run writes SEP…03 alone
     out = capsys.readouterr().out
@@ -215,7 +215,7 @@ def test_apply_renames_a_subscribed_service_then_rewrites_its_phones_copy(tmp_pa
 
 
 def test_apply_with_its_digest_writes_logs_each_post_and_leaves_its_run_file(tmp_path, capsys, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene = Scene(tmp_path, office(), labels={X: "Bureau", Z: NAME})  # the new service and its copies: NAME
     status, out, err, digest = confirmed(scene, capsys)
     assert status == 0 and err == ""
@@ -259,7 +259,7 @@ def test_a_digest_that_differs_writes_nothing_and_shows_the_list_now(tmp_path, c
     scene.fake.phone(D3, Z)  # a third phone gets the line since the list was shown
     assert scene.apply(confirm=digest) == 2
     out = capsys.readouterr().out
-    assert out.startswith(f"CUCM or Cisco PDM changed since the list was shown (digest {digest}): nothing sent. "
+    assert out.startswith(f"CUCM or PDM changed since the list was shown (digest {digest}): nothing sent. "
                           "The list now:\n")
     assert f"  {D3}  Cisco 8845 SIP" in out and digest_of(out) != digest
     assert scene.sent() == [] and scene.writes() == []
@@ -270,9 +270,9 @@ def test_plan_gives_the_digest_apply_takes_for_the_same_scope(tmp_path, capsys):
     scene = Scene(tmp_path, office())
     assert scene.plan(number=[Z.replace("+33", "0")]) == 0  # a number as dialled: made +E.164
     out = capsys.readouterr().out
-    assert f'\nWhat "cisco-pdm directory-sync apply --number {Z}" would write now (read only: nothing sent):\n' in out
+    assert f'\nWhat "voice-pdm directory-sync apply --number {Z}" would write now (read only: nothing sent):\n' in out
     digest = digest_of(out)
-    assert f"To write them: cisco-pdm directory-sync apply --number {Z} --confirm {digest}\n" in out
+    assert f"To write them: voice-pdm directory-sync apply --number {Z} --confirm {digest}\n" in out
     assert f"\n{X}  (directory" not in out  # with --number, only that number's block
     # D1 restarts for +33140000555 only: its other changes wait, and the list says so.
     assert f"\n1 of these phones will restart again for other numbers: {D1}\n" in out
@@ -322,19 +322,19 @@ def no_cucm(scene):
 
 @pytest.mark.parametrize("arrange, refusal", [
     (started, "the directory sync job is started: Stop the job on System > Directory Sync Jobs, or with "
-              "cisco-pdm directory-sync stop, first: nothing sent"),
-    (in_flight, f"the job's write {D1} of {linejob.utc_text(WALL)} is not settled (a restart of Cisco PDM cut it): "
-                "Cisco PDM settles it when it starts, whatever the job's state (if it could not then: at its next "
+              "voice-pdm directory-sync stop, first: nothing sent"),
+    (in_flight, f"the job's write {D1} of {linejob.utc_text(WALL)} is not settled (a restart of PDM cut it): "
+                "PDM settles it when it starts, whatever the job's state (if it could not then: at its next "
                 "start, or the job's first pass once started); a write from here would change what it is compared "
                 "with"),
-    (no_health, "the local service does not answer /health (is cisco-pdm running?)"),
+    (no_health, "the local service does not answer /health (is voice-pdm running?)"),
     (health(**{cli.HEALTH_PAUSED: ["inventory", "services"]}),
      "the service's CUCM jobs are paused or stopped (inventory, services): CUCM refused its account's password"),
     (health(**{cli.HEALTH_STOPPED: ["services"]}), "the service's CUCM jobs are paused or stopped (services)"),
-    (health(line_settings="000000000000"), "saved settings not applied yet: Restart Cisco PDM to Apply first: "
+    (health(line_settings="000000000000"), "saved settings not applied yet: Restart PDM to Apply first: "
                                            "nothing sent"),
     (health(ready=False, line_settings=None), "saved settings not applied yet"),  # an older service: no digest
-    (no_cucm, "CUCM is not set up yet: set it on Cisco Apps Administration (System > CUCM Settings); the service then "
+    (no_cucm, "CUCM is not set up yet: set it on Voice Apps Administration (System > CUCM Settings); the service then "
               "gives it to these commands: nothing sent"),
 ])
 def test_apply_refuses_to_start_and_reads_nothing_from_cucm(tmp_path, capsys, arrange, refusal):
@@ -396,7 +396,7 @@ def test_devices_left_out_saved_and_not_applied_refuse_apply(tmp_path, capsys):
     assert linejob.line_settings(scene.cfg) != running
     health(line_settings=running)(scene)
     assert scene.apply() == 2
-    assert "saved settings not applied yet: Restart Cisco PDM to Apply first: nothing sent" in capsys.readouterr().err
+    assert "saved settings not applied yet: Restart PDM to Apply first: nothing sent" in capsys.readouterr().err
     assert scene.fake.posts == []
 
 
@@ -431,7 +431,7 @@ def test_plan_works_while_a_pass_holds_the_lock_and_warns_when_health_does_not_a
     with FileLock(lock_path(scene.cfg.database.path)):
         assert scene.plan() == 0
     out = capsys.readouterr().out
-    assert ("WARNING: the local service does not answer /health (is cisco-pdm running?): whether CUCM refuses its "
+    assert ("WARNING: the local service does not answer /health (is voice-pdm running?): whether CUCM refuses its "
             "password, and whether the saved settings are applied, is not known\n") in out
     health(line_settings="000000000000")(scene)
     assert scene.plan() == 0 and "WARNING: saved settings not applied yet" in capsys.readouterr().out
@@ -455,7 +455,7 @@ def test_the_local_health_is_reached_on_its_socket_or_its_loopback_address(tmp_p
     def url(**web):
         return cli.health_url(dataclasses.replace(cfg, web=dataclasses.replace(cfg.web, **web)))
 
-    assert url(listen_socket="/run/cisco-pdm/http.sock") == ("http://localhost/health", "/run/cisco-pdm/http.sock")
+    assert url(listen_socket="/run/voice-pdm/http.sock") == ("http://localhost/health", "/run/voice-pdm/http.sock")
     assert url(listen_socket="", listen_host="127.0.0.1", listen_port=8085) == ("http://127.0.0.1:8085/health", None)
     assert url(listen_socket="", listen_host="0.0.0.0", listen_port=8085)[0] == "http://127.0.0.1:8085/health"
     assert url(listen_socket="", listen_host="::", listen_port=9000)[0] == "http://[::1]:9000/health"
@@ -500,7 +500,7 @@ def test_a_device_left_out_is_held_in_plan_and_apply_and_never_written(tmp_path,
 
 def test_a_soap_fault_gives_1_with_its_whole_text_on_stdout_and_its_first_words_only_in_the_log(tmp_path, capsys,
                                                                                                caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     fake = two_phones().inject("updatePhone", "fault", target=D2, text=f"Could not update '{NAME}' now")
     scene = Scene(tmp_path, fake)
     status, out, _, _ = confirmed(scene, capsys)
@@ -525,12 +525,12 @@ def test_a_refusal_stops_the_run_and_only_a_refused_password_says_to_wait_35_min
     scene = Scene(tmp_path, two_phones().inject("updatePhone", status))
     code, out, err, _ = confirmed(scene, capsys)
     assert code == 2 and scene.sent() == ["updatePhone"]
-    assert ("do not run any cisco-pdm command that contacts CUCM for the next 35 minutes" in err) is note
+    assert ("do not run any voice-pdm command that contacts CUCM for the next 35 minutes" in err) is note
     assert "Left now" not in out  # no read after a refusal
 
 
 def test_an_error_not_foreseen_stops_with_2_and_keeps_what_the_run_did(tmp_path, capsys, caplog, monkeypatch):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
 
     async def boom(self, selection):
         raise RuntimeError(f"boom {NAME!r} in the removals")
@@ -563,7 +563,7 @@ def test_a_write_log_row_that_cannot_be_stored_sends_nothing_and_gives_2(tmp_pat
 
 def test_a_plan_after_the_run_that_fails_keeps_the_runs_exit_code_and_its_summary_line(tmp_path, capsys, caplog,
                                                                                         monkeypatch):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene = Scene(tmp_path, two_phones())
     assert scene.apply() == 0
     digest = digest_of(capsys.readouterr().out)
@@ -585,7 +585,7 @@ def test_a_plan_after_the_run_that_fails_keeps_the_runs_exit_code_and_its_summar
 def test_the_first_phone_of_a_model_not_tried_goes_alone_then_its_model_counts_as_tried(tmp_path, capsys, caplog):
     """As the job counts it (3.6): written, checked and seen back. The next run then goes on with the
     rest of that model (the first 8845 SIP written makes that model tried)."""
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene = Scene(tmp_path, two_phones(), tried=())
     assert scene.apply() == 0
     out = capsys.readouterr().out
@@ -634,7 +634,7 @@ def test_a_tried_model_that_cannot_be_stored_gives_2(tmp_path, capsys, monkeypat
 
 
 def test_stop_writes_stopped_by_the_command_line_and_logs_it(tmp_path, capsys, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene = Scene(tmp_path, office())
     started(scene)
     assert run(cli.cmd_line_services_stop, scene.cfg, scene.ctx()) == 0
@@ -754,14 +754,14 @@ def test_restore_shows_the_list_before_the_write_and_its_digest_and_sends_nothin
     assert ("CUCM has it as that write left it (the run file's after list). Sending its list back (+1 -1 ~1) restarts "
             f"it (about 10 s down), and the command waits until it is registered again (at most 3 min). Digest "
             f"{digest}\n"
-            f"To send it: cisco-pdm directory-sync restore --from {path} --device {D1} --confirm {digest}\n") in out
+            f"To send it: voice-pdm directory-sync restore --from {path} --device {D1} --confirm {digest}\n") in out
     assert scene.sent() == [] and scene.writes() == writes  # read only
     assert run_files(scene) == [path]
 
 
 def test_restore_with_its_digest_sends_the_list_back_waits_for_the_phone_and_leaves_its_own_run_file(
         tmp_path, capsys, caplog):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene, before, path = d1_applied(tmp_path, capsys, labels={X: "Bureau", Z: NAME})
     original = read_run_file(path)["writes"][1]  # the add, then SEP…01's write
     assert original["op"] == PHONE_WRITE and original["device"] == D1
@@ -924,7 +924,7 @@ def test_restore_refuses_a_device_left_out_and_reads_nothing(tmp_path, capsys):
         assert restore(scene, run_file=str(path), device=D1.lower(), confirm=confirm) == 2
         out, err = capsys.readouterr()
         assert out == "" and err == (f"error: {D1} is left out on System > Phone Settings (Devices Left Out of "
-                                     "Directory Sync): Cisco PDM never writes it: nothing sent\n")
+                                     "Directory Sync): PDM never writes it: nothing sent\n")
     assert scene.fake.posts == [] and scene.writes() == writes and run_files(scene) == [path]
     left_out(scene)
     assert restore(scene, run_file=str(path), confirm=digest) == 0 and d1_rows(scene.fake) == before
@@ -1014,12 +1014,12 @@ def test_restore_of_a_phone_not_back_stops_with_2_and_a_soap_fault_gives_1(tmp_p
 
 @pytest.mark.parametrize("arrange, refusal", [
     (started, "the directory sync job is started: Stop the job on System > Directory Sync Jobs, or with "
-              "cisco-pdm directory-sync stop, first: nothing sent"),
-    (in_flight, f"the job's write {D1} of {linejob.utc_text(WALL)} is not settled (a restart of Cisco PDM cut it)"),
-    (no_health, "the local service does not answer /health (is cisco-pdm running?)"),
+              "voice-pdm directory-sync stop, first: nothing sent"),
+    (in_flight, f"the job's write {D1} of {linejob.utc_text(WALL)} is not settled (a restart of PDM cut it)"),
+    (no_health, "the local service does not answer /health (is voice-pdm running?)"),
     (health(**{cli.HEALTH_PAUSED: ["inventory"]}), "the service's CUCM jobs are paused or stopped (inventory)"),
-    (health(line_settings="000000000000"), "saved settings not applied yet: Restart Cisco PDM to Apply first"),
-    (no_cucm, "CUCM is not set up yet: set it on Cisco Apps Administration (System > CUCM Settings); the service then "
+    (health(line_settings="000000000000"), "saved settings not applied yet: Restart PDM to Apply first"),
+    (no_cucm, "CUCM is not set up yet: set it on Voice Apps Administration (System > CUCM Settings); the service then "
               "gives it to these commands: nothing sent"),
 ])
 def test_restore_refuses_as_apply_does_and_reads_nothing(tmp_path, capsys, arrange, refusal):
@@ -1056,7 +1056,7 @@ def test_restore_refuses_while_the_lock_is_taken_and_takes_it_before_it_reads_th
 
 def test_an_error_not_foreseen_in_a_restore_stops_with_2_and_logs_its_first_words_only(tmp_path, capsys, caplog,
                                                                                         monkeypatch):
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     scene, _, path = d1_applied(tmp_path, capsys)
     digest = lineapply.restore_digest(lineapply.restore_target(read_run_file(path), D1, path))
 
@@ -1167,11 +1167,11 @@ def test_plan_shows_the_jobs_state_its_holds_its_removals_waiting_and_the_phones
     t = linejob.utc_text
     assert job.startswith(f"\nDirectory sync job: Started (since {t(NOW - 7200)}); last pass 5 min ago: 1 written, 3 "
                           "held, 2 removals waiting (run file 20261118T1118Z-job.json); next in 5 min; a write in "
-                          f"flight: {D2} since {t(NOW - 60)} (cut by a restart of Cisco PDM?): Cisco PDM settles it "
+                          f"flight: {D2} since {t(NOW - 60)} (cut by a restart of PDM?): PDM settles it "
                           "when it starts, whatever the job's state (if it could not then: at its next start, or the "
                           "job's first pass once started)\n")
     assert (f"Held by the job until the next Start: 1\n  {D3}: written 2 times in 24 hours (the limit on System > "
-            f"Phone Settings): something undoes Cisco PDM's writes (Self Care, a change in CUCM, a directory renamed "
+            f"Phone Settings): something undoes PDM's writes (Self Care, a change in CUCM, a directory renamed "
             f"again, or a bug) (since "
             f"{t(NOW - 3600)})\n") in job
     assert (f"Removals waiting at its last pass ({t(NOW - 300)}): 2\n  {D1}: unsubscribe from {Y} (service "
@@ -1187,7 +1187,7 @@ def test_plan_counts_the_url_changes_and_the_services_on_another_host(tmp_path, 
     out = capsys.readouterr().out
     assert ("               URL change: 1 service, 2 phones would restart (each subscription keeps its copy of the old "
             "URL); held while they have subscribers\n") in out
-    assert (f"               WARNING: 1 service points to another host: another Cisco PDM, or a changed base URL? "
+    assert (f"               WARNING: 1 service points to another host: another PDM, or a changed base URL? "
             f"({X}: {U5}); the job holds their numbers\n") in out
 
 
@@ -1208,7 +1208,7 @@ def test_check_counts_every_write_every_restart_and_every_hold_with_no_cap_and_n
         finally:
             await ctx.aclose()
 
-    assert asyncio.run(go()) == "4 writes, 2 phones would restart, 1 held (see \"cisco-pdm directory-sync plan\")"
+    assert asyncio.run(go()) == "4 writes, 2 phones would restart, 1 held (see \"voice-pdm directory-sync plan\")"
 
 
 def test_checks_job_line_shows_the_last_pass_and_a_brake_as_a_warning(tmp_path):
@@ -1228,7 +1228,7 @@ def test_checks_job_line_shows_the_last_pass_and_a_brake_as_a_warning(tmp_path):
             f"; last error at {t(WALL - 100)}: the pass's reads failed (CucmError: HTTP 503)")
         db.stop_line_job(LINE_BY_PDM, REASON, now=WALL)
         assert cli.job_check_line(db, WALL).startswith(
-            f"Directory sync WARNING: job: Stopped by Cisco PDM at {t(WALL)}: {REASON}")
+            f"Directory sync WARNING: job: Stopped by Phone Directories Manager at {t(WALL)}: {REASON}")
 
 
 def test_checks_job_line_shows_a_pass_asked_by_activate_selected_while_the_job_is_stopped(tmp_path):
@@ -1275,7 +1275,7 @@ def test_apply_restore_and_stop_log_at_info_whatever_verbose_says_and_to_syslog(
             self.lines.append(self.format(record))
 
     async def command(cfg, args):
-        logging.getLogger("ciscopdm.cucm.lineapply").info("line services: an engine line")
+        logging.getLogger("voicepdm.cucm.lineapply").info("line services: an engine line")
         cli.LINE_LOG.info("line services: a command line")
         return 0
 
@@ -1290,7 +1290,7 @@ def test_apply_restore_and_stop_log_at_info_whatever_verbose_says_and_to_syslog(
     assert cli.main(["directory-sync", "stop"]) == 0  # no --verbose
     assert "line services: an engine line" in caplog.text and "line services: a command line" in caplog.text
     (syslog,) = handlers
-    assert syslog.address == str(socket_path) and syslog.ident == "cisco-pdm-cli: "
+    assert syslog.address == str(socket_path) and syslog.ident == "voice-pdm-cli: "
     assert syslog.lines == ["INFO line services: an engine line", "INFO line services: a command line"]
 
 

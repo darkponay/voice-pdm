@@ -1,5 +1,5 @@
 """“Stalwart Servers” (System > Stalwart Servers, /ui/stalwart/servers): the Stalwart servers
-Cisco PDM reads, set on the config page with Cisco PDM's account and its app password, kept in the
+PDM reads, set on the config page with PDM's account and its app password, kept in the
 database (no secret file). The service follows them at once. The app password is never shown back
 (not even in a form refused for another field), never logged: every response and every log record
 of these tests is searched for it."""
@@ -11,14 +11,14 @@ import logging
 from types import SimpleNamespace
 
 import pytest
-from ciscoapps_client import lists, pages, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import lists, pages, texts
+from voiceapps_client.reading import read
 
-from ciscopdm.config import StalwartConfig
-from ciscopdm.contacts import Contact
-from ciscopdm.stalwart.client import JmapClient, check_app_password
-from ciscopdm.stalwart.sync import book_settings
-from ciscopdm.web import views
+from voicepdm.config import StalwartConfig
+from voicepdm.contacts import Contact
+from voicepdm.stalwart.client import JmapClient, check_app_password
+from voicepdm.stalwart.sync import book_settings
+from voicepdm.web import views
 from tests.test_stalwart_web import BOOKS, SECRETS, Axl, accounts, books_menu, follow_servers, post
 from tests.test_stalwart import PASSWORD, URL, USER, FakeStalwart
 from tests.test_web import (  # noqa: F401 - web: a pytest fixture
@@ -42,7 +42,7 @@ PAGE = "/ui/stalwart/servers/lab"
 
 @pytest.fixture
 def bare(web, monkeypatch, caplog):  # noqa: F811
-    """The config page, logged in, while Cisco PDM cannot build Stalwart clients (state.stalwart
+    """The config page, logged in, while PDM cannot build Stalwart clients (state.stalwart
     is None). Every response is kept, and searched for the app passwords at the end, as is the log."""
     client, state, _, admin = web
     state.axl = Axl()
@@ -134,7 +134,7 @@ def error_of(response):
 def test_the_system_menu_always_offers_the_stalwart_servers(bare):
     t = bare
     menus = page(t.client, "/ui/n/").menus
-    assert "Administrators" not in str(menus)  # cisco-apps'
+    assert "Administrators" not in str(menus)  # voice-apps'
     assert ("Stalwart Servers", f"{BASE}/stalwart/servers") in menus["System"] and not books_menu(menus)
     shown = page(t.client, "/ui/stalwart/servers")
     assert (shown.status_code, shown.title, shown.rows) == (200, "Find and List Stalwart Servers", [])
@@ -149,7 +149,7 @@ def test_the_server_pages_are_for_admins_over_https_only(web):  # noqa: F811
     for path in ("/ui/stalwart/servers", "/ui/stalwart/servers/new", PAGE):
         response = client.get(path)
         assert response.status_code == 303 and response.headers["location"] == LOGIN, path
-        assert client.get(path, headers={"X-Cisco-Pdm-Https": ""}).status_code == 403
+        assert client.get(path, headers={"X-Voice-Pdm-Https": ""}).status_code == 403
     assert client.post("/ui/stalwart/servers/new", data=fields(), headers=ORIGIN).status_code == 303  # to the login
 
 
@@ -161,7 +161,7 @@ def test_the_list_of_servers_and_its_search(lab):
     t.store.add_source("+33140000101", "stalwart", "Équipe", settings=book_settings("lab", "x", "c3"))
     asyncio.run(t.state.stalwart.discover("lab"))
     shown = page(t.client, "/ui/stalwart/servers")
-    assert shown.headings == ["Name", "Address", "Cisco PDM Account", "Read Interval", "State", "Address Books", "Sources"]
+    assert shown.headings == ["Name", "Address", "PDM Account", "Read Interval", "State", "Address Books", "Sources"]
     lab_row, mail_row = shown.rows
     assert lab_row[:4] == ["lab", URL, USER, "10 min"] and lab_row[4].startswith("read ")
     assert lab_row[5:] == ["4", "1"]  # books, sources
@@ -172,7 +172,7 @@ def test_the_list_of_servers_and_its_search(lab):
         return [row[0] for row in page(t.client, "/ui/stalwart/servers", **params).rows]
 
     assert found(field="url", op="contains", q="MAIL2") == ["mail-2"]
-    assert found(field="user", op="begins", q="cisco-pdm") == ["lab"]
+    assert found(field="user", op="begins", q="voice-pdm") == ["lab"]
     assert found(field="nope", op="begins", q="mail") == ["mail-2"]  # by name
     assert found(field="name", op="ends", q="b") == ["lab"]
     assert page(t.client, "/ui/stalwart/servers", q="zzz").status == [("info", texts.records_found(0))]
@@ -206,7 +206,7 @@ def test_add_a_server_the_service_follows_it_and_tests_it(lab, caplog):
     assert not field.get("value") and "Account > Credentials > App Passwords" in page(
         t.client, "/ui/help/stalwart-servers").root.text
     assert shown.related == [("servers", "Back To Find/List")]
-    with caplog.at_level(logging.INFO, logger="ciscopdm"):
+    with caplog.at_level(logging.INFO, logger="voicepdm"):
         done = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields(minutes="15"))
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}/stalwart/servers/lab"
     row = t.store.stalwart_server("lab")
@@ -215,14 +215,14 @@ def test_add_a_server_the_service_follows_it_and_tests_it(lab, caplog):
     assert t.store.secret("stalwart_lab") == PASSWORD
     assert t.started == ["lab"] and list(t.state.stalwart.servers) == ["lab"]  # followed at once: its job started
     assert t.made == [row.config]  # one client, with the saved account and app password
-    assert ("gbernard added Stalwart server lab: https://mail.example.test, account cisco-pdm@example.test, read every "
+    assert ("gbernard added Stalwart server lab: https://mail.example.test, account voice-pdm@example.test, read every "
             "15 min") in caplog.text
     shown = page(t.client, PAGE)
     assert shown.status == [("info", texts.ADDED), ("info", (
-        "Connection to Stalwart “lab” successful: Cisco PDM connects to it as cisco-pdm@example.test, and 4 address books "
+        "Connection to Stalwart “lab” successful: PDM connects to it as voice-pdm@example.test, and 4 address books "
         "are shared with it read-only."))]
     values = shown.values
-    assert values["Account Seen by Stalwart"] == "cisco-pdm@example.test"
+    assert values["Account Seen by Stalwart"] == "voice-pdm@example.test"
     assert values["Shared Address Books"] == "4 read-only" and shown.link("4 read-only") == BOOKS
     assert values["State"].startswith("read ") and values["State"].endswith(", then every 15 minutes")
     row_of_password = shown.root.first("input", id="password").parent.text
@@ -236,7 +236,7 @@ def test_add_a_server_the_service_follows_it_and_tests_it(lab, caplog):
 
 NAME_RULE = "1 to 32 characters among a-z, 0-9 and “-”, starting with a letter or a digit"
 URL_RULE = "It must be https://server or https://server:port, without a path or a user name"
-USER_RULE = "It must be Cisco PDM's own account on this server"
+USER_RULE = "It must be PDM's own account on this server"
 PASSWORD_RULE = "An app password is “app_” followed by 36 characters"
 MINUTES = "Refresh Interval (minutes)"
 
@@ -249,14 +249,14 @@ MINUTES = "Refresh Interval (minutes)"
     ({"name": "new"}, "name", "“new” is reserved: choose another one."),
     ({"url": "http://mail.example.test"}, "url", URL_RULE),
     ({"url": URL + "/jmap"}, "url", URL_RULE),
-    ({"url": "https://cisco-pdm:x@mail.example.test"}, "url", URL_RULE),
+    ({"url": "https://voice-pdm:x@mail.example.test"}, "url", URL_RULE),
     ({"url": "https://mail.example.test:0"}, "url", URL_RULE),
     ({"url": "https://mail.example.test:abc"}, "url", URL_RULE),
     ({"url": ""}, "url", texts.required("Address")),
-    ({"user": ""}, "user", texts.required("Cisco PDM Account")),
+    ({"user": ""}, "user", texts.required("PDM Account")),
     ({"user": "admin%alice@example.test"}, "user", "without a space, “:” or “%”"),
-    ({"user": "cisco-pdm:x@example.test"}, "user", USER_RULE),
-    ({"user": "cisco pdm@example.test"}, "user", USER_RULE),
+    ({"user": "voice-pdm:x@example.test"}, "user", USER_RULE),
+    ({"user": "voice pdm@example.test"}, "user", USER_RULE),
     ({"minutes": "0"}, "minutes", texts.out_of_range(MINUTES, 1, 1440)),
     ({"minutes": "1441"}, "minutes", texts.out_of_range(MINUTES, 1, 1440)),
     ({"minutes": "dix"}, "minutes", texts.not_a_number(MINUTES)),
@@ -337,13 +337,13 @@ def test_a_new_server_is_added_once_whatever_the_clicks(lab):
     assert refused.status_code == 303  # a used form is not checked again either
 
 
-def test_cisco_pdm_still_saves_servers_when_it_cannot_reach_stalwart(bare):
+def test_pdm_still_saves_servers_when_it_cannot_reach_stalwart(bare):
     t = bare
     done = post(t.client, t.admin, "/ui/stalwart/servers/new", **fields())
     assert done.status_code == 303 and t.store.secret("stalwart_lab") == PASSWORD
     assert page(t.client, PAGE).status == [("warning", views.NO_CONNECTION), ("info", texts.ADDED)]
     shown = page(t.client, PAGE)
-    assert shown.values["State"] == "never read (Cisco PDM does not connect to Stalwart from here)"
+    assert shown.values["State"] == "never read (PDM does not connect to Stalwart from here)"
     assert not books_menu(shown.menus)  # nothing reads it here
     assert page(t.client, "/ui/stalwart/servers").rows[0][4:6] == ["never read", ""]
     assert post(t.client, t.admin, f"{PAGE}/test").status_code == 303
@@ -380,7 +380,7 @@ def test_a_server_without_an_app_password_says_so(lab):
     add_server(t)
     with t.store._write(bump=False) as db:
         db.execute("DELETE FROM secret")
-    assert "None is saved: Cisco PDM cannot connect." in page(t.client, PAGE).root.text
+    assert "None is saved: PDM cannot connect." in page(t.client, PAGE).root.text
     # One can be saved, or the other settings alone.
     assert post(t.client, t.admin, f"{PAGE}/save", **save_fields(minutes="20")).status_code == 303
 
@@ -389,7 +389,7 @@ def test_save_keeps_the_app_password_when_empty_and_replaces_it_when_typed(lab, 
     t = lab
     add_server(t)
     t.started.clear()
-    caplog.set_level(logging.INFO, logger="ciscopdm")
+    caplog.set_level(logging.INFO, logger="voicepdm")
     done = post(t.client, t.admin, f"{PAGE}/save", **save_fields(minutes="20", name="other"))
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}{PAGE[3:]}"
     row = t.store.stalwart_server("lab")
@@ -397,7 +397,7 @@ def test_save_keeps_the_app_password_when_empty_and_replaces_it_when_typed(lab, 
     assert t.store.secret("stalwart_lab") == PASSWORD and row.password_set_at == OLD  # kept
     assert [r.config.name for r in t.store.stalwart_servers()] == ["lab"]  # the name is fixed
     assert t.started == ["lab"]  # its job restarted, every 20 minutes
-    assert ("gbernard changed Stalwart server lab (https://mail.example.test, account cisco-pdm@example.test): read "
+    assert ("gbernard changed Stalwart server lab (https://mail.example.test, account voice-pdm@example.test): read "
             "every 20 min") in caplog.text
     assert page(t.client, PAGE).status == [("info", texts.UPDATED)]
     assert t.made == []  # nothing new to test: not read
@@ -425,13 +425,13 @@ def test_a_new_app_password_ends_the_pause_after_refused_logins(lab, monkeypatch
     server = t.state.stalwart.servers["lab"]
     assert server.paused
     text = status_box(t)
-    assert ("Stalwart “lab” refuses Cisco PDM's connection (cisco-pdm@example.test): its app password "
+    assert ("Stalwart “lab” refuses PDM's connection (voice-pdm@example.test): its app password "
             "was refused.") in text and "server's page (System > Stalwart Servers): that lifts this pause" in text
-    assert "Stalwart “lab” refuses Cisco PDM's connection" in page(t.client, PAGE).values["State"]
+    assert "Stalwart “lab” refuses PDM's connection" in page(t.client, PAGE).values["State"]
     sent = len(t.fake.requests)
     server.tried_at = -float("inf")
     post(t.client, t.admin, f"{PAGE}/test")  # while the pause holds, nothing is sent
-    assert len(t.fake.requests) == sent and server.paused and "refuses Cisco PDM's connection" in status_box(t)
+    assert len(t.fake.requests) == sent and server.paused and "refuses PDM's connection" in status_box(t)
     seen = []
     real = t.state.stalwart.reconcile
 
@@ -454,14 +454,14 @@ def test_a_changed_account_is_read_from_nothing_and_tested_at_once(lab):
     t = lab
     add_server(t)
     post(t.client, t.admin, f"{PAGE}/test")
-    assert t.state.stalwart.servers["lab"].discovery is not None  # read with Cisco PDM's account a moment ago
+    assert t.state.stalwart.servers["lab"].discovery is not None  # read with PDM's account a moment ago
     sent = len(t.fake.requests)
     done = post(t.client, t.admin, f"{PAGE}/save", **save_fields(user="autre@example.test"))
     assert done.status_code == 303 and t.store.stalwart_server("lab").config.user == "autre@example.test"
     assert t.store.secret("stalwart_lab") == PASSWORD  # the app password stays
     server = t.state.stalwart.servers["lab"]
-    assert server.discovery is None and server.paused  # tested at once: FakeStalwart knows Cisco PDM's account only
-    assert "Stalwart “lab” refuses Cisco PDM's connection (autre@example.test)" in status_box(t)
+    assert server.discovery is None and server.paused  # tested at once: FakeStalwart knows PDM's account only
+    assert "Stalwart “lab” refuses PDM's connection (autre@example.test)" in status_box(t)
     # One try for the new login; its job, woken for the new account, meets the pause and sends nothing.
     assert len(t.fake.requests) == sent + 1
 
@@ -516,7 +516,7 @@ def test_an_account_taken_between_the_check_and_the_write(lab, monkeypatch):
     monkeypatch.setattr(t.store, "update_stalwart_server", another_admin_first)
     response = post(t.client, t.admin, f"{PAGE}/save", **save_fields(user="pd2@example.test"))
     assert response.status_code == 409
-    assert read(response).problems["user"] == texts.not_unique("Cisco PDM Account")
+    assert read(response).problems["user"] == texts.not_unique("PDM Account")
     assert t.store.stalwart_server("lab").config.user == USER
 
 
@@ -528,7 +528,7 @@ def test_test_connection_says_what_stalwart_answered(lab, monkeypatch):
     add_server(t)
     done = post(t.client, t.admin, f"{PAGE}/test")
     assert done.status_code == 303 and done.headers["location"] == f"{BASE}{PAGE[3:]}"
-    assert ("Connection to Stalwart “lab” successful: Cisco PDM connects to it as cisco-pdm@example.test, and 4 address "
+    assert ("Connection to Stalwart “lab” successful: PDM connects to it as voice-pdm@example.test, and 4 address "
             "books are shared with it read-only.") in status_box(t)
     server = t.state.stalwart.servers["lab"]
     server.tried_at = -float("inf")
@@ -613,14 +613,14 @@ def test_delete_a_server_with_its_sources_after_a_question(lab, caplog):
         "This server now has 3 “Stalwart Address Book” sources, not 2: nothing was deleted. Check below, then try again."]
     assert hidden(again, "count") == "3" and f"/src/{c}" in again.html  # asked again
     assert t.store.stalwart_server("lab") is not None and t.store.source(c) is not None
-    with caplog.at_level(logging.INFO, logger="ciscopdm"):
+    with caplog.at_level(logging.INFO, logger="voicepdm"):
         done = again.press(t.client, "Delete", headers=ORIGIN)
     assert done.status_code == 303
     assert t.store.stalwart_server("lab") is None and t.store.secret("stalwart_lab") is None
     assert [t.store.source(s) for s in (a, b, c)] == [None, None, None]  # with their entries
     assert t.store.source(other) is not None and t.store.source(kept) is not None
     assert t.state.stalwart.servers == {}  # the service stopped reading it at once
-    assert ("gbernard deleted Stalwart server lab (https://mail.example.test, account cisco-pdm@example.test), its app "
+    assert ("gbernard deleted Stalwart server lab (https://mail.example.test, account voice-pdm@example.test), its app "
             "password and 3 “Stalwart Address Book” source(s) with their entries") in caplog.text
     assert not any(secret in caplog.text for secret in SECRETS)
     shown = page(t.client, "/ui/stalwart/servers")
@@ -679,7 +679,7 @@ def test_several_servers_are_deleted_after_one_question(lab, caplog):
     assert "The app passwords are deleted too." in asked.root.text
     assert asked.link("Équipe") == f"{BASE}/src/{sid}" and len(t.store.stalwart_servers()) == 3  # not yet
     t.store.remove_stalwart_server("mail-2")  # another admin
-    with caplog.at_level(logging.INFO, logger="ciscopdm"):
+    with caplog.at_level(logging.INFO, logger="voicepdm"):
         assert asked.press(t.client, "Delete", headers=ORIGIN).status_code == 303
     assert t.store.stalwart_servers() == [] and t.store.source(sid) is None and t.state.stalwart.servers == {}
     assert page(t.client, "/ui/stalwart/servers").status == [
@@ -810,7 +810,7 @@ def test_a_new_address_needs_the_app_password_typed_again(lab):
 
 def test_adding_a_server_ends_an_old_pause_of_its_login(lab):
     t = lab
-    from ciscopdm.stalwart.client import AuthPause
+    from voicepdm.stalwart.client import AuthPause
 
     AuthPause(t.pause, USER.casefold(), 3600, clock=__import__("time").time).refused("refused before")
     assert post(t.client, t.admin, "/ui/stalwart/servers/new", **fields()).status_code == 303

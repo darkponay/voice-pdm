@@ -5,10 +5,10 @@ import re
 
 import pytest
 
-from ciscopdm import cli
-from ciscopdm.cucm import catalog as catalog_module
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.catalog import catalog_from_rows, dn_text, load_catalog, probe
+from voicepdm import cli
+from voicepdm.cucm import catalog as catalog_module
+from voicepdm.cucm import soap
+from voicepdm.cucm.catalog import catalog_from_rows, dn_text, load_catalog, probe
 from tests.test_cli import make, run
 from tests.test_phone import make_state
 
@@ -124,7 +124,7 @@ def test_the_probe_names_what_a_missing_column_breaks():
                         "cannot be refreshed (they keep their last entries)"]
 
 
-def test_cisco_pdm_catalog_lists_partitions_and_ldap_directories(tmp_path, capsys, monkeypatch):
+def test_pdm_catalog_lists_partitions_and_ldap_directories(tmp_path, capsys, monkeypatch):
     cfg, ctx = make(tmp_path)
 
     async def fake_load(axl, *, need_lines, need_users):

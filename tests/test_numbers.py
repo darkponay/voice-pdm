@@ -1,6 +1,6 @@
 import pytest
 
-from ciscopdm.numbers import apply_mask, line_e164, to_e164
+from voicepdm.numbers import apply_mask, line_e164, to_e164
 
 
 @pytest.mark.parametrize(
@@ -54,7 +54,7 @@ def test_line_e164():
 
 
 def test_display_and_dialling():
-    from ciscopdm.numbers import dial_string, display, national_digits
+    from voicepdm.numbers import dial_string, display, national_digits
 
     assert display("+33199002627") == "+33 1 99 00 26 27"
     assert national_digits("+33123456789", "FR") == "0123456789"

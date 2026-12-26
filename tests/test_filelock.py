@@ -13,8 +13,8 @@ from pathlib import Path
 
 import pytest
 
-from ciscopdm import filelock
-from ciscopdm.filelock import FileLock, LockTaken, is_taken
+from voicepdm import filelock
+from voicepdm.filelock import FileLock, LockTaken, is_taken
 
 
 @pytest.fixture
@@ -314,7 +314,7 @@ SRC = Path(filelock.__file__).resolve().parents[1]
 # Another process tries the lock and prints what it found.
 TRY = """
 import sys
-from ciscopdm.filelock import FileLock, LockTaken
+from voicepdm.filelock import FileLock, LockTaken
 try:
     FileLock(sys.argv[1]).acquire()
 except LockTaken:

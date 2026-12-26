@@ -1,16 +1,16 @@
-"""Additional directories: each a CUCM IP Phone Service of its own, managed by Cisco PDM's admins."""
+"""Additional directories: each a CUCM IP Phone Service of its own, managed by PDM's admins."""
 
 import sqlite3
 
 import pytest
-from ciscoapps_client import lists, texts
-from ciscoapps_client.reading import read
+from voiceapps_client import lists, texts
+from voiceapps_client.reading import read
 
-from ciscopdm import cli
-from ciscopdm.contacts import Contact
-from ciscopdm import store as store_module
-from ciscopdm.web import views
-from ciscopdm.store import MAX_SHARED, MIGRATIONS, SHARED_ALPHABET, Store, StoreError, _statements, is_shared
+from voicepdm import cli
+from voicepdm.contacts import Contact
+from voicepdm import store as store_module
+from voicepdm.web import views
+from voicepdm.store import MAX_SHARED, MIGRATIONS, SHARED_ALPHABET, Store, StoreError, _statements, is_shared
 from tests.test_cli import make, run
 from tests.test_phone import get, state  # noqa: F401 - pytest fixture
 from tests.conftest import K1, K2, K3, KEYS
@@ -238,7 +238,7 @@ def test_shared_pages_need_a_login(web):  # noqa: F811
     key = state.store.add_shared("Fournisseurs")
     for path in ("/ui/s/", "/ui/s/new", f"/ui/s/{key}"):
         response = client.get(path)
-        assert response.status_code == 303 and response.headers["location"] == "https://testserver/?app=cisco-pdm"
+        assert response.status_code == 303 and response.headers["location"] == "https://testserver/?app=voice-pdm"
 
 
 def test_an_admin_creates_fills_renames_and_deletes(web):  # noqa: F811
@@ -497,7 +497,7 @@ def test_cli_parses_shared_commands():
     parser = cli._parser()
     assert parser.parse_args(["additional", "add", "Fournisseurs"]).func is cli.cmd_shared_add
     assert parser.parse_args(["additional", "remove", "s1", "--yes"]).yes is True
-    with pytest.raises(SystemExit):  # editors are gone: CUCM's groups decide (cisco-pdm admins)
+    with pytest.raises(SystemExit):  # editors are gone: CUCM's groups decide (voice-pdm admins)
         parser.parse_args(["additional", "editors", "list"])
     with pytest.raises(SystemExit):  # the group's old name: no alias
         parser.parse_args(["shared", "list"])

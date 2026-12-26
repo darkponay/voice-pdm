@@ -1,6 +1,6 @@
 """CUCM's Find and List pages on every list of the config page: header links that sort, "Rows per Page" and the
 pages, the search rows and the session's memory of each list's search, sort and rows per page, used again by “Back To
-Find/List” (how they work is tested with the library, in cisco-apps; here, that each list of Cisco PDM uses them).
+Find/List” (how they work is tested with the library, in voice-apps; here, that each list of PDM uses them).
 And CUCM's Status box after an action: “Add successful”, “Update successful”, “Delete successful”, then what is still to
 be done or known; the required-field note only where a field is required."""
 
@@ -9,12 +9,12 @@ from __future__ import annotations
 import re
 
 import pytest
-from ciscoapps_client import texts
-from ciscoapps_client.reading import read
+from voiceapps_client import texts
+from voiceapps_client.reading import read
 
-from ciscopdm.config import StalwartConfig
-from ciscopdm.contacts import Contact
-from ciscopdm.web import views
+from voicepdm.config import StalwartConfig
+from voicepdm.contacts import Contact
+from voicepdm.web import views
 from tests.conftest import K1
 from tests.test_web import BASE, ORIGIN, after, csrf_of, login, new_form, page, web  # noqa: F401
 
@@ -28,7 +28,7 @@ def shared(state, *labels):
 
 
 def server(state, name="mail"):
-    state.store.add_stalwart_server(StalwartConfig(name, f"https://{name}.example.net", f"cisco-pdm@{name}.example.net"),
+    state.store.add_stalwart_server(StalwartConfig(name, f"https://{name}.example.net", f"voice-pdm@{name}.example.net"),
                                     "app_" + "a" * 36, by="gbernard")
 
 

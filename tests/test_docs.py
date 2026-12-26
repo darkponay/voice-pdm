@@ -2,7 +2,7 @@
 docs/troubleshoot.md (the commands, their refusal texts, the check lines, the /health keys, the run
 files, the control log lines, what becomes of a name with a control character), the settings table of
 docs/reference.md, the help pages' fields, and wording that no longer holds (the admin site's
-Publish is not Cisco PDM's only write to CUCM any more; a one-attempt write is never resent).
+Publish is not PDM's only write to CUCM any more; a one-attempt write is never resent).
 The texts are compared with the code's own, whitespace aside, so that neither drifts alone."""
 
 from __future__ import annotations
@@ -16,21 +16,21 @@ from types import SimpleNamespace
 
 import pytest
 
-from ciscopdm import cli, config
-from ciscopdm.cucm import lineapply, linejob, soap
-from ciscopdm.cucm.axl import PhoneEntry
-from ciscopdm.cucm.lineapply import RunFile
-from ciscopdm.cucm.lineservices import wanted_service
-from ciscopdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LINE_STARTED, LINE_STOPPED, LineInFlight, LineJob, LinePass
-from ciscopdm.store import Store
-from ciscopdm.web.fields import FIELDS
-from ciscopdm.web.settings import PAGES
+from voicepdm import cli, config
+from voicepdm.cucm import lineapply, linejob, soap
+from voicepdm.cucm.axl import PhoneEntry
+from voicepdm.cucm.lineapply import RunFile
+from voicepdm.cucm.lineservices import wanted_service
+from voicepdm.store import LINE_BY_INSTALL, LINE_BY_PDM, LINE_STARTED, LINE_STOPPED, LineInFlight, LineJob, LinePass
+from voicepdm.store import Store
+from voicepdm.web.fields import FIELDS
+from voicepdm.web.settings import PAGES
 from tests.test_web import login, page, web  # noqa: F401 - web: a pytest fixture
 
 ROOT = Path(__file__).resolve().parents[1]
 DOCS = {path.name: path.read_text(encoding="utf-8") for path in (ROOT / "README.md", *(ROOT / "docs").glob("*.md"))}
 SYNC, REFERENCE = DOCS["directory-sync.md"], DOCS["reference.md"]
-HELP = ROOT / "src" / "ciscopdm" / "web" / "templates" / "help"
+HELP = ROOT / "src" / "voicepdm" / "web" / "templates" / "help"
 HELP_OF_PAGE = {"cucm": "cucm-refresh", "phones": "phone-settings"}
 
 
@@ -118,7 +118,7 @@ def test_the_directory_sync_interval_is_documented_with_its_default_its_range_an
     default = next(f.default for f in dataclasses.fields(config.PhonesConfig) if f.name == "line_sync_minutes")
     assert (default, config.MAX_LINE_SYNC_MINUTES) == (10, 60)
     assert flat(f'"{label}" (`phones.line_sync_minutes`, "System > Phone Settings", {default} by default, from 1 '
-                f'to {config.MAX_LINE_SYNC_MINUTES}, applied by "Restart Cisco PDM to Apply")') in LINE_SERVICES
+                f'to {config.MAX_LINE_SYNC_MINUTES}, applied by "Restart PDM to Apply")') in LINE_SERVICES
     assert flat("the safety spacings below stay the same whatever it is (the 3 passes of a removal at least 10 "
                 "minutes apart, 60 minutes between two writes of a phone, a pass's 15 minutes, the 24-hour "
                 "heartbeat, 3 unregistered phones every 10 minutes at most, a brake the database could not store "
@@ -152,7 +152,7 @@ def test_the_submit_date_time_and_the_last_user_of_the_job_not_executed_yet_are_
     jobs = flat((HELP / "line-services.html").read_text(encoding="utf-8"))
     for text in (LINE_SERVICES, jobs):
         for words in ("when it was submitted", "not when it ran", "when it was scheduled", "when it was asked",
-                      "when the command started", "when Cisco PDM started", "30 November 2026 17:16:43 CET",
+                      "when the command started", "when PDM started", "30 November 2026 17:16:43 CET",
                       "11/30/2026 17:16:43"):
             assert words in text, words
         assert "who last started, stopped or activated the job" not in text
@@ -184,10 +184,10 @@ def _subcommands(parser: argparse.ArgumentParser) -> dict[str, argparse.Argument
 
 
 SYNTAX = (
-    "cisco-pdm directory-sync plan [--number N]... [--device D]... [--all]",
-    "cisco-pdm directory-sync apply [--number N]... [--device D]... [--confirm DIGEST]",
-    "cisco-pdm directory-sync restore --from FILE --device D [--confirm DIGEST]",
-    "cisco-pdm directory-sync stop",
+    "voice-pdm directory-sync plan [--number N]... [--device D]... [--all]",
+    "voice-pdm directory-sync apply [--number N]... [--device D]... [--confirm DIGEST]",
+    "voice-pdm directory-sync restore --from FILE --device D [--confirm DIGEST]",
+    "voice-pdm directory-sync stop",
 )
 
 
@@ -196,7 +196,7 @@ def test_every_line_services_command_is_documented_with_its_syntax():
     assert sorted(actions) == ["apply", "plan", "restore", "stop"]
     assert [s.split()[2] for s in SYNTAX] == ["plan", "apply", "restore", "stop"]
     for syntax in SYNTAX:
-        assert syntax in cli.__doc__, syntax  # `cisco-pdm --help`'s summary and the documents agree
+        assert syntax in cli.__doc__, syntax  # `voice-pdm --help`'s summary and the documents agree
         assert syntax in section("directory-sync.md", "The commands"), syntax  # its own section
         assert syntax in section("use.md", "Commands"), syntax  # and the list of every command
 
@@ -210,7 +210,7 @@ def test_the_documents_quote_the_refusals_as_the_commands_and_the_page_give_them
     texts = [
         cli.LOCK_TAKEN, cli.JOB_STARTED, cli.NOT_APPLIED, no_health, before, after,
         "the job's write ", flying[flying.index(" is not settled"):],
-        f"do not run any cisco-pdm command that contacts CUCM for the next {soap.AUTH_RETRY_SECONDS // 60} minutes",
+        f"do not run any voice-pdm command that contacts CUCM for the next {soap.AUTH_RETRY_SECONDS // 60} minutes",
         f"): {cli.NOTHING_SENT}. The list now:",
         linejob.START_NO_CUCM, linejob.START_NO_BASE_URL, linejob.START_PAUSED,
         linejob.START_CLI, linejob.CRASHED_TWICE, linejob.MOVED,
@@ -219,7 +219,7 @@ def test_the_documents_quote_the_refusals_as_the_commands_and_the_page_give_them
         "the pass in progress ends after SEP...: no other pass was run",
     ]
     assert [t for t in texts if flat(t) not in LINE_SERVICES] == []
-    assert "CUCM or Cisco PDM changed since the list was shown (digest " in LINE_SERVICES
+    assert "CUCM or PDM changed since the list was shown (digest " in LINE_SERVICES
 
 
 def test_the_digests_and_the_run_files_are_named_as_the_documents_show_them(tmp_path):
@@ -229,11 +229,11 @@ def test_the_digests_and_the_run_files_are_named_as_the_documents_show_them(tmp_
     assert f"line-services-runs/{command_line.path.name}" in LINE_SERVICES
     assert f"(run file {pass_file.path.name})" in LINE_SERVICES
     assert "Digest 1a2b3c4d5e6f" in LINE_SERVICES
-    assert "cisco-pdm directory-sync apply --confirm 1a2b3c4d5e6f" in LINE_SERVICES
+    assert "voice-pdm directory-sync apply --confirm 1a2b3c4d5e6f" in LINE_SERVICES
 
 
 def test_a_tab_inside_a_directory_name_is_removed_as_the_documents_say(tmp_path):
-    store = Store(tmp_path / "cisco-pdm.db")
+    store = Store(tmp_path / "voice-pdm.db")
     try:
         store.set_label("+33199002627", "Bureau\t20A")
         assert store.labels()["+33199002627"] == "Bureau20A"
@@ -271,14 +271,14 @@ LOG_LINES = (  # as docs/directory-sync.md quotes them, and the format string th
      '"line services: stopped from the command line by %s"'),
     ("line services: stopped by install: <why>: an admin starts it again on System > Directory Sync Jobs",
      "server.py", '"line services: stopped by %s: %s: an admin starts it again on System > Directory Sync Jobs"'),
-    ("line services: stopped by Cisco PDM: <reason>", "cucm/linejob.py", '"line services: stopped by Cisco PDM: %s"'),
+    ("line services: stopped by PDM: <reason>", "cucm/linejob.py", '"line services: stopped by PDM: %s"'),
 )
 
 
 def test_the_control_log_lines_are_the_ones_the_documents_quote():
     for quoted, module, code in LOG_LINES:
         assert flat(quoted) in LINE_SERVICES, quoted
-        assert code in (ROOT / "src" / "ciscopdm" / module).read_text(encoding="utf-8"), code
+        assert code in (ROOT / "src" / "voicepdm" / module).read_text(encoding="utf-8"), code
 
 
 # ----- check and /health -------------------------------------------------------------------------
@@ -293,7 +293,7 @@ def test_the_check_lines_are_the_ones_the_documents_show():
     # The second line (cli.line_writes_line), with counts that add up: of the 4 subscriptions, one
     # phone held, the 3 others each written once.
     writes = re.search(r'\n {15}(\d+) writes?, (\d+) phones? would restart, (\d+) held '
-                       r'\(see "cisco-pdm directory-sync plan"\)\n', SYNC)
+                       r'\(see "voice-pdm directory-sync plan"\)\n', SYNC)
     assert writes is not None and [int(n) for n in writes.groups()] == [3, 3, 1]
     now = at("2026-11-30 10:08:30")
     started = job(state=LINE_STARTED, changed_at=at("2026-11-30 10:00:00"), changed_by="axladmin",
@@ -322,7 +322,7 @@ def test_every_health_key_of_the_line_services_is_documented():
     assert [k for k in keys if f"`{k}`" not in LINE_SERVICES] == []
     assert entry["state"] == LINE_STOPPED and f'`"{LINE_STARTED}"` or `"{LINE_STOPPED}"`' in LINE_SERVICES
     assert '`line_settings`' in LINE_SERVICES and '`"line services"`' in LINE_SERVICES
-    assert "journalctl -t cisco-pdm-cli" in LINE_SERVICES and f"`{cli.SYSLOG_IDENT}`" in LINE_SERVICES
+    assert "journalctl -t voice-pdm-cli" in LINE_SERVICES and f"`{cli.SYSLOG_IDENT}`" in LINE_SERVICES
 
 
 # ----- wording that no longer holds --------------------------------------------------------------
@@ -339,12 +339,12 @@ def test_the_line_services_pages_are_documented_as_cucms_job_scheduler_not_contr
     assert "Serviceability's public Start and Stop icons" not in FLAT
 
 
-def test_publishing_is_no_longer_called_cisco_pdms_only_write():
-    sources = [FLAT, (ROOT / "src" / "ciscopdm" / "web" / "views.py").read_text(encoding="utf-8"),
+def test_publishing_is_no_longer_called_pdms_only_write():
+    sources = [FLAT, (ROOT / "src" / "voicepdm" / "web" / "views.py").read_text(encoding="utf-8"),
                (ROOT / "tests" / "test_publish.py").read_text(encoding="utf-8")]
     for text in sources:
-        assert "only writes to CUCM" not in text and "Cisco PDM's only writes" not in text
-    assert flat("Cisco PDM writes to CUCM in two places") in FLAT
+        assert "only writes to CUCM" not in text and "PDM's only writes" not in text
+    assert flat("PDM writes to CUCM in two places") in FLAT
 
 
 def test_a_session_expired_is_not_said_to_be_resent_always():

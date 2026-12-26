@@ -1,9 +1,9 @@
 import asyncio
 import ipaddress
 
-from ciscopdm.cucm.registrations import RegistrationCache, Verdict, shared_ips
-from ciscopdm.cucm.risport import Registration, Selection
-from ciscopdm.net import parse_ip
+from voicepdm.cucm.registrations import RegistrationCache, Verdict, shared_ips
+from voicepdm.cucm.risport import Registration, Selection
+from voicepdm.net import parse_ip
 
 INVENTORY = ["SEPA", "SEPB", "SEPC", "CSFjdoe"]
 

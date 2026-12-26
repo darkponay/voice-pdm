@@ -1,18 +1,18 @@
-"""Step 12: “CUCM Users”, a source Cisco PDM computes from CUCM's end users."""
+"""Step 12: “CUCM Users”, a source PDM computes from CUCM's end users."""
 
 import asyncio
 import logging
 
 import pytest
-from ciscoapps_client.reading import read
+from voiceapps_client.reading import read
 
-from ciscopdm import cli
-from ciscopdm.cucm.catalog import catalog_from_rows
-from ciscopdm.phone.index import page_rows
-from ciscopdm.phone.texts import kind_names
-from ciscopdm.sources import generated
-from ciscopdm.sources.generated import build_users, users_settings
-from ciscopdm.web import views
+from voicepdm import cli
+from voicepdm.cucm.catalog import catalog_from_rows
+from voicepdm.phone.index import page_rows
+from voicepdm.phone.texts import kind_names
+from voicepdm.sources import generated
+from voicepdm.sources.generated import build_users, users_settings
+from voicepdm.web import views
 from tests.test_catalog import line
 from tests.test_cli import make, run
 from tests.test_phone import make_state
@@ -225,7 +225,7 @@ def test_personal_numbers_are_warned_about_previewed_and_logged(web, caplog):  #
     assert ["Dupont Jean (mob)", "+33612345678", "jdupont", "Mobile Number", "LDS-A"] in cells(shown, "Preview")
     assert "2 users kept, 3 numbers, 1 inactive one left out, 1 without a number" in shown.groups["Preview"].text
     assert state.store.sources(NUMBER) == []
-    with caplog.at_level(logging.WARNING, logger="ciscopdm"):
+    with caplog.at_level(logging.WARNING, logger="voicepdm"):
         saved = post(client, admin, "/ui/n/33140000101/src/new", action="save", **form)
     assert saved.status_code == 303
     (source,) = state.store.sources(NUMBER)

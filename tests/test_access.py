@@ -1,4 +1,4 @@
-from ciscopdm.access import phone_lines
+from voicepdm.access import phone_lines
 from tests.test_inventory import CONTROLLED_ROWS, DEVICE_ROWS, build_inventory, em_row, row
 
 # On top of the shared test inventory: Gabriel's home line on a phone at home.

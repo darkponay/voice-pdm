@@ -1,16 +1,16 @@
-"""Step 11: “CUCM Lines”, a source Cisco PDM computes from CUCM's directory numbers."""
+"""Step 11: “CUCM Lines”, a source PDM computes from CUCM's directory numbers."""
 
 import asyncio
 
 import pytest
-from ciscoapps_client import texts
-from ciscoapps_client.reading import read
+from voiceapps_client import texts
+from voiceapps_client.reading import read
 
-from ciscopdm import cli
-from ciscopdm.cucm import soap
-from ciscopdm.cucm.catalog import catalog_from_rows
-from ciscopdm.sources import generated
-from ciscopdm.sources.generated import build_lines, lines_settings
+from voicepdm import cli
+from voicepdm.cucm import soap
+from voicepdm.cucm.catalog import catalog_from_rows
+from voicepdm.sources import generated
+from voicepdm.sources.generated import build_lines, lines_settings
 from tests.test_catalog import line
 from tests.test_cli import make, run
 from tests.test_phone import make_state
@@ -265,8 +265,8 @@ def test_an_unreadable_definition_gives_no_entries_and_a_note(tmp_path):
 
 
 def test_generated_entries_are_only_written_by_the_job(tmp_path):
-    from ciscopdm.contacts import Contact
-    from ciscopdm.store import StoreError
+    from voicepdm.contacts import Contact
+    from voicepdm.store import StoreError
 
     state = lines_state(tmp_path)
     sid = add_lines(state)
@@ -347,7 +347,7 @@ def test_the_partition_none_and_one_that_is_gone_stay_chosen(web):  # noqa: F811
 
 def test_the_preview_equals_what_the_phone_serves_after_saving(web):  # noqa: F811
     client, state, admin = ready(web)
-    state.store.add_source(NUMBER, "manual", "Corrections", contacts=[__import__("ciscopdm.contacts").contacts.Contact(
+    state.store.add_source(NUMBER, "manual", "Corrections", contacts=[__import__("voicepdm.contacts").contacts.Contact(
         "Accueil principal", "7101", False, None)])  # placed before: it names 7101
     shown = read(post(client, admin, "/ui/n/33140000101/src/new", kind="cucm_lines", name="Postes",
                       action="preview", names="{alerting|display|label}\n{dn}", dial="dn"))
