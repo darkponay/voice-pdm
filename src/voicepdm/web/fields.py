@@ -120,7 +120,8 @@ FIELDS: dict[str, Field] = {f.key: f for f in (
                 "next Start Processing on Directory Sync Jobs: something undoes PDM's writes (Self Care, a change in CUCM, "
                 "a directory renamed again, or a bug). It limits the job only: the writes of <code>voice-pdm directory-sync "
                 "apply</code> and <code>restore</code> are not counted, but the job writes no phone within 60 minutes of them. "
-                "A new value frees no phone already left alone: Start Processing does."),
+                "A new value frees no phone already left alone: Start Processing does (Stop Processing first, if the job is "
+                "started)."),
     _field("phones.line_services_excluded", "Devices Left Out of Directory Sync", "words", size=20, after="(one per line)",
            error="Device names of 1 to 50 characters, in letters, digits, “.”, “_” and “-” only.",
            help="The CUCM device names that the directory sync never writes, one per line or separated by commas (for example "

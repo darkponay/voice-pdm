@@ -375,8 +375,9 @@ def test_the_first_phone_of_a_model_done_holds_the_rest_of_it_until_the_next_sta
     selection = choose(plan, holds=holds, tried={("Cisco 8845", "SIP")})
     assert selection.first == SEP2
     hold = model_hold(selection, [phone_done(SEP2)])
-    assert hold.line() == ("Cisco 7925 SCCP: first phone written: SEP000000000002; check its screen, then Start (the "
-                           "rest of the model waits until then)")
+    assert hold.line() == ("Cisco 7925 SCCP: first phone written: SEP000000000002; check its screen, then click "
+                           "Start Processing (Stop Processing first, if the job is started): the rest of the model "
+                           "waits until then")
     assert (hold.model, hold.protocol, hold.device) == ("Cisco 7925", "SCCP", None)
     for outcome in (FAULT, MAYBE_DONE, UNCHECKED, NOT_BACK, NOT_CONFIRMED):  # no hold: it brakes, or tries again
         assert model_hold(selection, [phone_done(SEP2, outcome)]) is None
@@ -1985,8 +1986,8 @@ def test_the_first_phone_of_a_model_not_tried_goes_alone_and_the_rest_waits_for_
     assert found[0] is False  # written alone: not the cap's, so not chained
     assert [(h.kind, h.model, h.protocol, h.device, h.reason) for h in found[1]] == [
         (store.LINE_HOLD_MODEL, "Cisco 8845", "SIP", None,
-         f"first phone written: {phone_name(0)}; check its screen, then Start (the rest of the model waits until "
-         "then)")]
+         f"first phone written: {phone_name(0)}; check its screen, then click Start Processing (Stop Processing "
+         "first, if the job is started): the rest of the model waits until then")]
     assert [(t.model, t.protocol, t.device) for t in scene.store.line_tried()] == [("Cisco 8845", "SIP", phone_name(0))]
     assert found[4] == ()  # the rest held by line_hold's row: the page reads it from the table itself
     assert [w[2] for w in writes_of(scene)] == [phone_name(i) for i in range(3)]  # the rest after Start
@@ -2653,8 +2654,8 @@ def test_the_first_phone_of_a_model_found_done_after_a_restart_holds_the_rest_of
     assert writes_of(scene) == [(JOB, PHONE_WRITE, phone_name(0), DONE)] and scene.kinds("updatePhone") == 1
     (hold,) = scene.store.line_holds()
     assert (hold.kind, hold.model, hold.protocol, hold.device) == (store.LINE_HOLD_MODEL, "Cisco 8845", "SIP", None)
-    assert hold.reason == (f"first phone written: {phone_name(0)}; check its screen, then Start (the rest of the model "
-                           "waits until then)")
+    assert hold.reason == (f"first phone written: {phone_name(0)}; check its screen, then click Start Processing "
+                           "(Stop Processing first, if the job is started): the rest of the model waits until then")
     assert [(t.model, t.protocol, t.device) for t in scene.store.line_tried()] == [("Cisco 8845", "SIP", phone_name(0))]
     scene.start()  # an admin checked its screen
     drive(scene, scene.job.turn)

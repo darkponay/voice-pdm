@@ -541,17 +541,15 @@ def test_a_stop_or_a_brake_this_process_could_not_store_shows_and_stop_processin
 def test_the_status_box_tells_of_a_model_to_check_and_of_a_write_a_restart_cut(web):  # noqa: F811
     client, state, *_ = web
     login(client)
-    state.store.add_line_hold(store.LINE_HOLD_MODEL, "first phone written: SEP000000000005; check its screen, "
-                              "then Start (the rest of the model waits until then)", model="Cisco 7925",
-                              protocol="SCCP")
+    waits = linejob.line_hold_fields(linejob.first_phone_hold("SEP000000000005", "Cisco 7925", "SCCP"))
+    state.store.add_line_hold(**waits)
     state.store.start_line_job(ADMIN, "here")
-    state.store.add_line_hold(store.LINE_HOLD_MODEL, "first phone written: SEP000000000005; check its screen, "
-                              "then Start (the rest of the model waits until then)", model="Cisco 7925",
-                              protocol="SCCP")
+    state.store.add_line_hold(**waits)
     state.store.record_line_write(JOB, lineapply.PHONE_WRITE, device=SEP[8], in_flight=True)
     for path in (PAGE, NEXT_PAGE):
         box = status_box(page(client, path))
-        assert "Cisco 7925 SCCP: first phone written: SEP000000000005; check its screen, then Start" in box
+        assert ("Cisco 7925 SCCP: first phone written: SEP000000000005; check its screen, then click Start Processing "
+                "(Stop Processing first, if the job is started): the rest of the model waits until then") in box
         assert f"A write that a restart of PDM cut is not settled yet ({SEP[8]}, " in box
         assert f"{linejob.SETTLED_AT_START}." in box
 

@@ -31,6 +31,8 @@ clicks Start Processing. Its state is kept in the database, so a restart of PDM 
     write from the command line counts for the hour, not for N.</li>
   <li>The first phone of a model and protocol PDM has not written yet is written alone; the rest of that
     model waits for the next Start Processing, once you have checked that phone's screen.</li>
+  <li>The page offers Start Processing only while the job is on hold. To free what waits for the next Start
+    Processing while the job is started, click Stop Processing, then Start Processing.</li>
   <li>Desk phones only. Device profiles, phones with service parameters, Service URL buttons or an Extension
     Mobility login, and a few other cases are held and listed: they are not written while that lasts. The
     devices in Devices Left Out of Directory Sync (on <a href="{{ help_url }}/phone-settings">Phone Settings</a>)

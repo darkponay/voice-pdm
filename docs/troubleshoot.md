@@ -228,7 +228,7 @@ While the job is started, the page has no **Start Processing** button: click **S
 
 | Held Items says | What to do |
 |---|---|
-| "first phone written: SEP...; check its screen, then Start (the rest of the model waits until then)" | Check that phone, then **Start Processing** |
+| "first phone written: SEP...; check its screen, then click Start Processing (Stop Processing first, if the job is started): the rest of the model waits until then" | Check that phone, then **Start Processing** |
 | "written ... times in 24 hours ..." | Something undoes what PDM writes: Self Care, or a change in CUCM. Find it, then **Start Processing** |
 | "... got a SOAP fault (...): tried once more after the next Start" | Correct what CUCM's text says, then **Start Processing** |
 | "written ... ago: waits (60 minutes at least between two writes of a phone)", "not registered: waits for the next run or pass ...", "CUCM changed since the read ...", "... subscriptions remain ...", a removal waiting | Nothing: a later pass does it |

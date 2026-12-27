@@ -64,9 +64,9 @@ most 3 phones that RisPort does not show registered, as nobody can see them come
 **The first phone of a model.** The first phone of a model and protocol that PDM has not written yet (the first Cisco
 8845 SIP, say) is written alone, so that you can check its screen. Once it is written, checked and registered again, the
 model counts as tried. A command-line run then writes the rest at its next run. The job holds the rest of the model
-until the next Start Processing ("first phone written: SEP...; check its screen, then Start (the rest of the model waits
-until then)"). In the job's reasons, "Start" means **Start Processing**. While the job is started, the
-page has **Stop Processing** in its place: click it first.
+until the next Start Processing ("first phone written: SEP...; check its screen, then click Start Processing (Stop
+Processing first, if the job is started): the rest of the model waits until then"). While the job is started, the page
+has **Stop Processing** in the place of **Start Processing**: click it first.
 
 Services that are not PDM's are never changed: their entries go back as they were read. A priority other than 50 on
 PDM's own service is only reported, as AXL cannot write it.
@@ -227,7 +227,8 @@ Writes per Phone (24 Hours)" (`phones.line_writes_per_day`, "System > Phone Sett
 applied by "Restart PDM to Apply"). A phone that the job has written N times since the later of the last Start and 24
 hours ago, and that the plan wants again, is left alone until the next Start Processing: something undoes PDM's writes
 (Self Care, a change in CUCM, a directory renamed again, or a bug). The command line's writes are not limited by N, but
-they count for the 60 minutes. A new N frees no phone already left alone: Start Processing does.
+they count for the 60 minutes. A new N frees no phone already left alone: Start Processing does (Stop Processing first,
+if the job is started).
 
 **Removals, the 3-pass rule.** An unsubscription, or the removal of a service, is written only once 3 passes planned it,
 each from its own fresh reads, at least 10 minutes apart whatever the interval, and with every pass in between planning

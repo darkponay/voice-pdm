@@ -315,8 +315,9 @@ def first_phone_hold(device: str, model: str, protocol: str) -> Hold:
     """The hold until the next Start of the rest of a model and protocol whose first phone, `device`,
     was written (model_hold, and a write a restart cut found done). Its reason names the first
     phone, since the hold names the model only (a device would keep out that phone alone)."""
-    return Hold(MODEL_WAITS, f"first phone written: {device}; check its screen, then Start (the rest of the model "
-                             "waits until then)", model=model, protocol=protocol)
+    return Hold(MODEL_WAITS, f"first phone written: {device}; check its screen, then click Start Processing (Stop "
+                             "Processing first, if the job is started): the rest of the model waits until then",
+                model=model, protocol=protocol)
 
 
 def faults_since_start(rows: Iterable[LineHold]) -> int:
