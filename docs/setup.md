@@ -50,6 +50,8 @@ The same on the server's command line, as root: `voice-apps-install https://gith
    | Outside Prefix | what the users dial first for an outside number, often 0 |
    | PDM Address for Phones | right by default: `http://svc.example.net/pdm` |
 
+   ![Phone Settings: the address for the phones, the screen language and the dialing settings](images/phone-settings.png)
+
 3. If you changed something: **Save**, then **Restart PDM to Apply**. The pages come back after a few seconds.
 4. Do the rest of the [CUCM setup](#cucm-setup) below: the Directories button, dialing.
 5. Open **Directory > Line Directory**. The list shows one directory per line number. Click a number, and give its
@@ -69,7 +71,7 @@ The same on the server's command line, as root: `voice-apps-install https://gith
 
    To begin with one phone only: [Try it on one phone](use.md#try-it-on-one-phone).
 8. After the first phone of each model, the rest of that model waits. The Status box names that phone: check its screen,
-   then click **Start Processing** again.
+   then click **Stop Processing** and **Start Processing**.
 
 The help says the same on the pages: **Help > Contents**, "To begin".
 
@@ -182,6 +184,9 @@ to 4:
 5. In PDM, open **System > Stalwart Servers**, then **Add New**. Fill in a short name (`mail`), the address
    (`https://mail.example.net`), the account and the app password, then **Save**. No restart is needed.
 6. Click **Test Connection**. The page says what Stalwart answered.
+
+   ![Stalwart Server Configuration: the server mail after a successful test, with no address book shared yet](images/stalwart-server.png)
+
 7. **Each owner shares a book** with PDM's account, read-only, on Stalwart's web interface: **Account > Address Books**,
    the address book, **Sharing**.
 

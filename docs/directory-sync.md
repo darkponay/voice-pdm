@@ -20,8 +20,7 @@ own:
 | Enable, Enterprise Subscription | enabled, not Enterprise Subscription |
 | Priority | 50 |
 
-PDM knows its own services by this description, or by this URL. A service made before PDM 0.3.0 has the description
-`Cisco PDM: line directory +33199002627`: it counts as the same, and PDM never rewrites it.
+PDM knows its own services by this description, or by this URL.
 
 Then, on the phones:
 
@@ -66,7 +65,8 @@ most 3 phones that RisPort does not show registered, as nobody can see them come
 8845 SIP, say) is written alone, so that you can check its screen. Once it is written, checked and registered again, the
 model counts as tried. A command-line run then writes the rest at its next run. The job holds the rest of the model
 until the next Start Processing ("first phone written: SEP...; check its screen, then Start (the rest of the model waits
-until then)"). In the job's reasons, "Start" means **Start Processing**.
+until then)"). In the job's reasons, "Start" means **Start Processing**. While the job is started, the
+page has **Stop Processing** in its place: click it first.
 
 Services that are not PDM's are never changed: their entries go back as they were read. A priority other than 50 on
 PDM's own service is only reported, as AXL cannot write it.
@@ -195,6 +195,8 @@ The page of the job not executed yet shows what that pass will meet:
   next Start Processing, the removals waiting, those of the last pass, CUCM's, and the devices left out.
 - **Phones Written in 24 Hours**: the phones the job wrote, not the command line's.
 - **Last Error**: the last error that ended a pass without stopping the job.
+
+![Directory Sync Jobs: the page of the next pass, with four items held and six phones written in 24 hours](images/directory-sync-job.png)
 
 ## The job
 

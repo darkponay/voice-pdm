@@ -13,6 +13,8 @@ the contacts that a team keeps in a file.
 PDM adds these directories to the phones. It is for the administrator of CUCM, who fills them on web pages that look and
 work like CUCM's own.
 
+![Find and List Directories: ten line directories of three sites, with their phones, sources and contacts](docs/images/line-directories.png)
+
 ## What it does
 
 - **Each line has its directory.** Every phone that has the line lists it by name, also during an Extension Mobility

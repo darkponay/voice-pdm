@@ -25,8 +25,10 @@ The **Status** box, at the top of each page, says what the last action did and w
 - Every administrator manages every directory.
 - A menu item opens a **Find and List** page, 50 records per page. Its search row takes a field, a condition and a text.
 - A directory's page is laid out as CUCM's Phone Configuration. **Association**, on the left, lists its sources, as a
-  phone's lines. Its own settings are on the right.
+  phone's lines. Its own settings are on the right, or below in a narrow window.
 - The times are in the time zone set on Voice Apps Administration.
+
+The pictures in these documents show made-up data, with simple icons in place of CUCM's.
 
 ## Give a directory its entries
 
@@ -38,6 +40,8 @@ additional directory:
 3. Choose the **Source Type**, then **Next**.
 4. Fill in the form (the types are below), then **Save**.
 5. The directory's page shows its contacts, exactly as the phones list them. The phones have them within 5 seconds.
+
+   ![Directory Configuration: the directory Office 20A, its three sources and its twelve contacts](images/line-directory.png)
 
 | You have | Source Type |
 |---|---|
@@ -86,6 +90,9 @@ every 10 minutes.
    the DN, or the dialed number as the preview shows it.
 5. **Preview** shows the entries as the phones will list them, and the corrections that match no entry. Nothing is
    saved.
+
+   ![Source Configuration: a CUCM Lines source with its partition, its two corrections and its preview](images/source-cucm-lines.png)
+
 6. **Save**.
 
 ### CUCM's users
@@ -105,6 +112,9 @@ to date like CUCM Lines.
 
 1. Open **Directory > Stalwart Address Book**, then **Refresh**. The book is in the list, once its owner has shared it.
    The page also lists the books that PDM does not read, and why.
+
+   ![Stalwart Address Books: three books that PDM reads, and one that it does not, with the reason](images/stalwart-address-books.png)
+
 2. For one person's own book, create an additional directory for it:
    [Add an additional directory](#add-an-additional-directory). On a line's directory, every phone that has the line
    would show it.
@@ -177,6 +187,8 @@ The directory's page then says where it shows (**Visible On**), and lists the su
 [the subscription check](reference.md#which-phone-may-open-what). In the list of the additional directories, **CUCM
 Service** says the same in short: "Not Published", "All Phones", "Disabled", or how many devices have it.
 
+![Additional Directory Configuration: Suppliers, its CUCM service, and the three devices subscribed to it](images/additional-directory.png)
+
 Later, on the same page:
 
 - **To rename or disable the service**: change it, then **Update in CUCM**. After a new name, use **Update
@@ -202,6 +214,8 @@ then one pass every 10 minutes. The job goes on by itself, day and night, also a
   error;
 - the others show their results: how many writes were done, failed, or left.
 
+![Find and List Jobs: the next pass, seven runs, and a warning to check the first Cisco 7841](images/directory-sync-jobs.png)
+
 **To stop it:** **Stop Processing**. A phone already written finishes, then nothing more is written.
 
 **To run one pass now:** check the first job, then **Activate Selected**. While the job is stopped, one pass runs, and
@@ -216,7 +230,8 @@ What to expect:
 - A line taken off a phone: 20 to 30 minutes later. PDM waits, as the line may come back.
 - The same phone is written at most once an hour, and 2 times in 24 hours. Beyond, it waits for the next **Start
   Processing**, as something undoes what PDM writes.
-- The first phone of each model is written alone. Check its screen, then click **Start Processing** again.
+- The first phone of each model is written alone. Check its screen, then click **Stop Processing** and
+  **Start Processing**: the rest of the model follows.
 
 ### Try it on one phone
 

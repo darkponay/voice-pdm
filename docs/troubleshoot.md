@@ -41,7 +41,7 @@ the heading when there is no sentence.
 | "This form was already sent, or its page is too old: nothing was done again. ..." | A second click, or a page open for hours | Check the page as it is now, then try again if needed |
 | "The service is starting: reload the page in a minute." | CUCM has not been read yet | Wait. If it lasts: [PDM does not read CUCM](#pdm-does-not-read-cucm) |
 | "The rights cannot be checked: the list of administrators could not be read from CUCM for 15 minutes" | CUCM does not answer Voice Apps. Your session is still there | [Voice Apps' table on CUCM](https://github.com/darkponay/voice-apps/blob/main/docs/troubleshoot.md#cucm) |
-| "The requested page does not exist." | The address is not one of PDM's: an old bookmark, for example | "click here", on this page, opens the About page |
+| "The requested page does not exist." | The address is not one of PDM's: a mistyped one, for example | "click here", on this page, opens the About page |
 | "An error has occurred" | PDM made a mistake: its log says which one | `journalctl -u voice-pdm -n 50 --no-pager`. Load the page again; if it stays, `systemctl restart voice-pdm` |
 | "Not Found" at `/pdm/` | `web.admin_base_url` is empty in `/etc/voice-pdm/config.toml`: there are no pages then | [Set it](reference.md#configuration-file), then `systemctl restart voice-pdm` |
 | Your password is refused, nobody can log in | The login page is Voice Apps' | [Its own table](https://github.com/darkponay/voice-apps/blob/main/docs/troubleshoot.md#nobody-can-log-in) |
@@ -65,8 +65,8 @@ configuration file, `sudo -u voice-pdm voice-pdm check` shows it too.
 
 After a correction: `systemctl restart voice-pdm`.
 
-A warning `config.toml still sets ...` stops nothing. The setting is ignored: it is on the pages, or on Voice Apps
-Administration for what every application shares. Remove it from the file.
+A warning `config.toml ...: ignored, ... Remove it from config.toml` stops nothing. What it names has no effect in this
+file: it is set on the pages, or on Voice Apps Administration for what every application shares.
 
 ## The phones
 
@@ -223,6 +223,8 @@ Check that no other PDM writes to this CUCM, then **Start Processing**:
 [why](directory-sync.md#the-installation-and-the-heartbeat).
 
 ### Held phones and services
+
+While the job is started, the page has no **Start Processing** button: click **Stop Processing** first.
 
 | Held Items says | What to do |
 |---|---|
